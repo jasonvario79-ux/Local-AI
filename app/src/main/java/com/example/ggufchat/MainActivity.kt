@@ -115,7 +115,7 @@ fun TopBar(vm:ChatViewModel,pal:Pal,onMenu:()->Unit,onModel:()->Unit,onSettings:
 @Composable
 fun Sidebar(vm:ChatViewModel,pal:Pal,close:()->Unit) {
     Column(Modifier.fillMaxHeight().padding(12.dp)) {
-        Text("GGUF Chat",fontFamily=FontFamily.Serif,fontSize=22.sp,color=pal.ink,modifier=Modifier.padding(8.dp))
+        Text("GeoMind AI",fontFamily=FontFamily.Serif,fontSize=22.sp,color=pal.ink,modifier=Modifier.padding(8.dp))
         Button(onClick={vm.newChat();close()},modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=pal.acc,contentColor=Color.White)){Text("+ New chat")}
         Spacer(Modifier.height(12.dp))
         LazyColumn { items(vm.chats.reversed(),key={it.id}){c-> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if(c.id==vm.curId)pal.line else Color.Transparent).clickable{vm.open(c.id);close()}.padding(10.dp),verticalAlignment=Alignment.CenterVertically){
