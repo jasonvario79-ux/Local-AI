@@ -57,6 +57,44 @@ fun App(vm: ChatViewModel) {
         var showTools by remember { mutableStateOf(false) }; var showSearch by remember { mutableStateOf(false) }
         var exportChat by remember { mutableStateOf<Chat?>(null) }
         val context = LocalContext.current
+        fun saveAutomaticDocument(uri: android.net.Uri?, request: PendingDocument?) {
+            if (request == null) return
+            if (uri == null) { vm.clearPendingDocument(); return }
+            scope.launch {
+                val result = runCatching {
+                    withContext(Dispatchers.IO) {
+                        val output = context.contentResolver.openOutputStream(uri)
+                            ?: error("Could not open the selected file.")
+                        output.use { DocumentExporter.writeDocument(it, request) }
+                    }
+                }
+                val message = if (result.isSuccess) {
+                    request.format.uppercase() + " document saved."
+                } else {
+                    "Document creation failed: " + (result.exceptionOrNull()?.localizedMessage ?: "unknown error")
+                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                vm.clearPendingDocument()
+            }
+        }
+        val automaticPdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+            saveAutomaticDocument(uri, vm.pendingDocument)
+        }
+        val automaticDocxPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.wordprocessingml.document")) { uri ->
+            saveAutomaticDocument(uri, vm.pendingDocument)
+        }
+        val automaticXlsxPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) { uri ->
+            saveAutomaticDocument(uri, vm.pendingDocument)
+        }
+        LaunchedEffect(vm.pendingDocument?.id) {
+            val request = vm.pendingDocument ?: return@LaunchedEffect
+            val safeTitle = request.title.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "GeoMind_document" }
+            when (request.format.lowercase()) {
+                "pdf" -> automaticPdfPicker.launch("$safeTitle.pdf")
+                "docx" -> automaticDocxPicker.launch("$safeTitle.docx")
+                "xlsx" -> automaticXlsxPicker.launch("$safeTitle.xlsx")
+            }
+        }
         val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if(uri!=null) vm.importModel(uri) }
         fun saveExport(uri: android.net.Uri?, format: String) {
             val data = exportChat ?: return
@@ -177,7 +215,11 @@ fun ModelDialog(vm:ChatViewModel,pal:Pal,onImport:()->Unit,onClose:()->Unit) {
 }
 @Composable
 fun SettingsDialog(vm:ChatViewModel,pal:Pal,onClose:()->Unit) {
-    var sys by remember{mutableStateOf(vm.settings.system)};var temp by remember{mutableStateOf(vm.settings.temp.toString())};var maxT by remember{mutableStateOf(vm.settings.maxTokens.toString())};var ctx by remember{mutableStateOf(vm.settings.nCtx.toString())}
+    var sys by remember{mutableStateOf(vm.settings.system)}
+    var temp by remember{mutableStateOf(vm.settings.temp.toString())}
+    var maxT by remember{mutableStateOf(vm.settings.maxTokens.toString())}
+    var ctx by remember{mutableStateOf(vm.settings.nCtx.toString())}
+    var autoWeb by remember{mutableStateOf(vm.settings.autoWebSearch)}
     val num=KeyboardOptions(keyboardType=KeyboardType.Number)
     AlertDialog(onDismissRequest=onClose,containerColor=pal.bg,title={Text("Settings",fontFamily=FontFamily.Serif,color=pal.ink)},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -185,9 +227,16 @@ fun SettingsDialog(vm:ChatViewModel,pal:Pal,onClose:()->Unit) {
             OutlinedTextField(temp,{temp=it},label={Text("Temperature")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth())
             OutlinedTextField(maxT,{maxT=it},label={Text("Max tokens per reply")},singleLine=true,keyboardOptions=num,modifier=Modifier.fillMaxWidth())
             OutlinedTextField(ctx,{ctx=it},label={Text("Context size")},singleLine=true,keyboardOptions=num,modifier=Modifier.fillMaxWidth())
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Checkbox(checked=autoWeb,onCheckedChange={autoWeb=it})
+                Column(Modifier.weight(1f)) {
+                    Text("Automatic web search",color=pal.ink)
+                    Text("Search automatically for current or changing information.",color=pal.mute,fontSize=12.sp)
+                }
+            }
             Text("Context size applies the next time a model is loaded.",color=pal.mute,fontSize=12.sp)
         }
-    },confirmButton={TextButton({vm.saveSettings(Settings(sys,temp.toFloatOrNull()?:0.7f,maxT.toIntOrNull()?:1024,(ctx.toIntOrNull()?:4096).coerceIn(512,32768)));onClose()}){Text("Save",color=pal.acc)}},
+    },confirmButton={TextButton({vm.saveSettings(Settings(sys,temp.toFloatOrNull()?:0.7f,maxT.toIntOrNull()?:1024,(ctx.toIntOrNull()?:4096).coerceIn(512,32768),autoWeb));onClose()}){Text("Save",color=pal.acc)}},
         dismissButton={TextButton(onClose){Text("Cancel",color=pal.mute)}})
 }
 
