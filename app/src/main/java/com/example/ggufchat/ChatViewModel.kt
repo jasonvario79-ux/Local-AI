@@ -40,10 +40,10 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     var contextCapacity by mutableStateOf(prefs.getInt("ctx",4096));private set
     var contextExpanded by mutableStateOf(false);private set
     var settings by mutableStateOf(Settings(prefs.getString("sys","")?: "",prefs.getFloat("temp",0.7f),prefs.getInt("max",1024),prefs.getInt("ctx",4096),prefs.getBoolean("auto_web",true),prefs.getBoolean("thinking_enabled",false),prefs.getString("thinking_level","Medium")?: "Medium"));private set
-    private val webToolPattern=Regex("""\[\[GEOMIND_WEB_SEARCH]](.*?)\[\[/GEOMIND_WEB_SEARCH]]""",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL))
+    private val webToolPattern=Regex("""\[\[\s*GEOMIND_WEB_SEARCH(?:\s*\|[^\]]*)?\s*]]""",RegexOption.IGNORE_CASE)
     private val docToolPattern=Regex("""\[\[GEOMIND_DOCUMENT:(pdf|docx|xlsx)\|([^\]]{1,100})]]\s*(.*?)\s*\[\[/GEOMIND_DOCUMENT]]""",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL))
     // Strip protocol markers even when a model emits only an orphaned closing tag.
-    private val anyToolMarkerPattern=Regex("""\[\[/?GEOMIND_(?:WEB_SEARCH|DOCUMENT)(?::[^\]]*)?]]""",RegexOption.IGNORE_CASE)
+    private val anyToolMarkerPattern=Regex("""\[\[\s*/?\s*GEOMIND_(?:WEB_SEARCH|DOCUMENT)(?:\s*[:|][^\]]*)?\s*]]""",RegexOption.IGNORE_CASE)
     private val toolInstructions="""
         You are GeoMind AI, an offline-first Android assistant.
         Never request web search for greetings, small talk, simple explanations, or ordinary questions.
@@ -136,7 +136,8 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 val webContext=runCatching{searchContext(userRequest)}.getOrElse{
                     "WEB SEARCH FAILED: "+(it.localizedMessage?:"network unavailable")+". Do not claim a live search was completed."
                 }
-                systemPrompt+="\n\n"+webContext
+                systemPrompt+="\n\nFresh web search evidence (prioritize these current sources over memorized facts):\n"+webContext+"\nAnswer the original user question directly using these results. If results contradict your prior knowledge, trust the dated current sources. Do not output tool markers."
+                toolMessages+=Msg("user","Fresh web search results for your original question:\n"+webContext+"\nUse these current sources as the authority, then answer the original question directly in plain text. Do not repeat the search command or output any protocol marker.")
                 webContextForFallback=webContext
                 webSearchAlreadyProvided=true
             }
@@ -188,7 +189,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                             toolCalls++
                             continue
                         }
-                        answer=cleanToolMarkers(raw.replace(webToolPattern,"")).ifBlank{"Search results were retrieved, but the model did not produce an answer. Try again or turn off Web Search in Settings."}
+                        answer=cleanToolMarkers(webToolPattern.replace(raw,"")).ifBlank{"Search results were retrieved, but the model did not produce an answer. Try again or turn off Web Search in Settings."}
                         break
                     }
                     if(toolCalls>=1){answer="I couldn't complete the web search response. Please try again.";break}
@@ -277,7 +278,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         return cleanToolMarkers(visible)
     }
 
-    private fun cleanToolMarkers(value:String):String=anyToolMarkerPattern.replace(value,"").trim()
+    private fun cleanToolMarkers(value:String):String=anyToolMarkerPattern.replace(Regex("""<\s*think\s*>.*?<\s*/\s*think\s*>""",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL)).replace(value,""),"").replace(Regex("""</?\s*think\s*>""",RegexOption.IGNORE_CASE),"").trim()
 
     fun refreshModels(){models=modelDir.listFiles{f->f.name.endsWith(".gguf",true)}?.map{it.name}?.sorted()?:emptyList()}
     private fun doLoad(name:String){
