@@ -16,7 +16,7 @@ import java.util.UUID
 
 data class Msg(val role:String,val content:String)
 data class Chat(val id:String,val title:String,val msgs:List<Msg>)
-data class Settings(val system:String="",val temp:Float=0.7f,val maxTokens:Int=1024,val nCtx:Int=4096,val autoWebSearch:Boolean=true)
+data class Settings(val system:String="",val temp:Float=0.7f,val maxTokens:Int=1024,val nCtx:Int=4096,val autoWebSearch:Boolean=true,val thinkingEnabled:Boolean=false,val thinkingLevel:String="Medium")
 data class PendingDocument(val id:String=UUID.randomUUID().toString(),val format:String,val title:String,val content:String)
 
 class ChatViewModel(app:Application):AndroidViewModel(app) {
@@ -26,6 +26,8 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     private val chatFile=File(app.filesDir,"chats.json")
     private val threads=(Runtime.getRuntime().availableProcessors()-2).coerceIn(2,6)
     @Volatile private var stopFlag=false
+    private var editTargetId:String?=null
+    private var editTargetIndex:Int=-1
     var chats by mutableStateOf(listOf<Chat>());private set
     var curId by mutableStateOf<String?>(null);private set
     var modelName by mutableStateOf<String?>(null);private set
@@ -33,7 +35,10 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     var status by mutableStateOf("");private set
     var busy by mutableStateOf(false);private set
     var pendingDocument by mutableStateOf<PendingDocument?>(null);private set
-    var settings by mutableStateOf(Settings(prefs.getString("sys","")?: "",prefs.getFloat("temp",0.7f),prefs.getInt("max",1024),prefs.getInt("ctx",4096),prefs.getBoolean("auto_web",true)));private set
+    var contextUsed by mutableStateOf(0);private set
+    var contextCapacity by mutableStateOf(prefs.getInt("ctx",4096));private set
+    var contextExpanded by mutableStateOf(false);private set
+    var settings by mutableStateOf(Settings(prefs.getString("sys","")?: "",prefs.getFloat("temp",0.7f),prefs.getInt("max",1024),prefs.getInt("ctx",4096),prefs.getBoolean("auto_web",true),prefs.getBoolean("thinking_enabled",false),prefs.getString("thinking_level","Medium")?: "Medium"));private set
     private val webToolPattern=Regex("""\[\[GEOMIND_WEB_SEARCH]](.*?)\[\[/GEOMIND_WEB_SEARCH]]""",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL))
     private val docToolPattern=Regex("""\[\[GEOMIND_DOCUMENT:(pdf|docx|xlsx)\|([^\]]{1,100})]]\s*(.*?)\s*\[\[/GEOMIND_DOCUMENT]]""",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL))
     private val toolInstructions="""
@@ -50,8 +55,10 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         Do not request web search if automatic web search is disabled.
     """.trimIndent()
     init {loadChats();refreshModels();prefs.getString("last",null)?.let{if(File(modelDir,it).exists())loadModel(it)}}
-    fun newChat(){curId=null}
-    fun open(id:String){curId=id}
+    fun newChat(){curId=null;cancelEdit()}
+    fun open(id:String){curId=id;cancelEdit()}
+    fun cancelEdit(){editTargetId=null;editTargetIndex=-1}
+    fun toggleContextExpanded(){contextExpanded=!contextExpanded}
     fun clearPendingDocument(){pendingDocument=null}
     fun delete(id:String){if(busy)return;chats=chats.filter{it.id!=id};if(curId==id)curId=null;saveChats()}
     private fun update(id:String,f:(Chat)->Chat){chats=chats.map{if(it.id==id)f(it) else it}}
@@ -60,16 +67,53 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         if(modelName==null){status="Import and load a GGUF model first.";return}
         status="";var id=curId
         if(id==null){id=UUID.randomUUID().toString();chats=chats+Chat(id,text.take(40),emptyList());curId=id}
-        update(id){it.copy(msgs=it.msgs+Msg("user",text))};generate(id)
+        val editIndex=if(editTargetId==id)editTargetIndex else -1
+        if(editIndex>=0){update(id){it.copy(msgs=it.msgs.take(editIndex)+Msg("user",text))};cancelEdit()}
+        else update(id){it.copy(msgs=it.msgs+Msg("user",text))}
+        generate(id)
     }
-    fun retry(){val id=curId?:return;if(busy)return;update(id){it.copy(msgs=it.msgs.dropLastWhile{m->m.role=="assistant"})};generate(id)}
+    fun beginEditForAssistant(assistantIndex:Int):String?{
+        if(busy)return null
+        val id=curId?:return null
+        val chat=chats.firstOrNull{it.id==id}?:return null
+        if(assistantIndex !in chat.msgs.indices || chat.msgs[assistantIndex].role!="assistant")return null
+        val userIndex=(assistantIndex-1 downTo 0).firstOrNull{chat.msgs[it].role=="user"}?:return null
+        editTargetId=id;editTargetIndex=userIndex
+        return chat.msgs[userIndex].content
+    }
+    fun retry(){
+        val id=curId?:return
+        val chat=chats.firstOrNull{it.id==id}?:return
+        val index=chat.msgs.indexOfLast{it.role=="assistant"}
+        if(index>=0)retryAtAssistant(index)
+    }
+    fun retryAtAssistant(assistantIndex:Int){
+        if(busy)return
+        val id=curId?:return
+        val chat=chats.firstOrNull{it.id==id}?:return
+        if(assistantIndex !in chat.msgs.indices || chat.msgs[assistantIndex].role!="assistant")return
+        cancelEdit()
+        update(id){it.copy(msgs=it.msgs.take(assistantIndex))}
+        generate(id)
+    }
     fun stop(){stopFlag=true}
     private fun generate(id:String){
         val history=chats.first{it.id==id}.msgs
         update(id){it.copy(msgs=it.msgs+Msg("assistant",""))};busy=true;stopFlag=false;val s=settings
         viewModelScope.launch(Dispatchers.Default){
             var answer=""
-            var systemPrompt=buildString{if(s.system.isNotBlank())append(s.system).append("\n\n");append(toolInstructions)}
+            var systemPrompt=buildString{
+                if(s.system.isNotBlank())append(s.system).append("\n\n")
+                append(toolInstructions)
+                if(s.thinkingEnabled){
+                    val guidance=when(s.thinkingLevel){
+                        "Low"->"Use a brief reasoning check: identify the task, verify the key assumption, then answer directly."
+                        "High"->"Use a thorough reasoning pass. Decompose multi-step tasks, check assumptions and calculations, compare relevant alternatives, and verify consistency before answering. Keep private working private; present the conclusion and concise supporting rationale, not hidden chain-of-thought."
+                        else->"Use a balanced reasoning pass. Consider the important steps and assumptions, check consistency, then give a clear answer with concise supporting rationale."
+                    }
+                    append("\\n\\nThinking mode (").append(s.thinkingLevel).append("): ").append(guidance)
+                }
+            }
             val toolMessages=mutableListOf<Msg>()
             var toolCalls=0
             val userRequest=history.lastOrNull{it.role=="user"}?.content.orEmpty()
@@ -88,8 +132,10 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                     output.append(String(bytes,Charsets.UTF_8))
                     val visible=hideCommands(output.toString())
                     update(id){chat->chat.copy(msgs=chat.msgs.dropLast(1)+Msg("assistant",visible))}
+                    refreshContextUsage()
                     !stopFlag
                 }}catch(_:Throwable){-2}
+                refreshContextUsage()
                 val raw=output.toString().trim()
                 if(code == -1){answer="This conversation no longer fits in the context window. Start a new chat, or raise the context size in Settings and reload the model.";break}
                 if(code == -2){answer=raw.ifBlank{"Generation failed. Try reloading the model."};break}
@@ -178,9 +224,10 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
 
     fun refreshModels(){models=modelDir.listFiles{f->f.name.endsWith(".gguf",true)}?.map{it.name}?.sorted()?:emptyList()}
     private fun doLoad(name:String){
-        status="Loading $name…";modelName=null
+        status="Loading $name…";modelName=null;contextUsed=0;contextCapacity=settings.nCtx
         val ok=bridge.nativeLoad(File(modelDir,name).absolutePath,settings.nCtx,threads)
         modelName=if(ok)name else null
+        refreshContextUsage()
         status=if(ok)"" else "Could not load $name. The file may be unsupported, damaged, or too big for this phone's memory."
         if(ok)prefs.edit().putString("last",name).apply()
     }
@@ -209,7 +256,16 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             }catch(e:Exception){status="Import failed: \${e.message}"}finally{busy=false}
         }
     }
-    fun saveSettings(s:Settings){settings=s;prefs.edit().putString("sys",s.system).putFloat("temp",s.temp).putInt("max",s.maxTokens).putInt("ctx",s.nCtx).putBoolean("auto_web",s.autoWebSearch).apply()}
+    private fun refreshContextUsage(){
+        contextUsed=bridge.nativeContextUsed().coerceAtLeast(0)
+        contextCapacity=bridge.nativeContextCapacity().takeIf{it>0}?:settings.nCtx
+    }
+    fun saveSettings(s:Settings){
+        settings=s
+        prefs.edit().putString("sys",s.system).putFloat("temp",s.temp).putInt("max",s.maxTokens).putInt("ctx",s.nCtx)
+            .putBoolean("auto_web",s.autoWebSearch).putBoolean("thinking_enabled",s.thinkingEnabled)
+            .putString("thinking_level",s.thinkingLevel).apply()
+    }
     private fun saveChats(){
         val arr=JSONArray()
         chats.forEach{c->val ms=JSONArray();c.msgs.forEach{m->ms.put(JSONObject().put("r",m.role).put("c",m.content))}
