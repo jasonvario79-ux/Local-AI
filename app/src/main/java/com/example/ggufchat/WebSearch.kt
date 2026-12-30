@@ -19,10 +19,11 @@ object WebSearch {
         require(cleanQuery.isNotEmpty()) { "Enter a search query." }
         val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
         val connection = (URL("https://html.duckduckgo.com/html/?q=$encoded").openConnection() as HttpURLConnection)
-        connection.connectTimeout = 5000
-        connection.readTimeout = 5000
+        connection.connectTimeout = 3500
+        connection.readTimeout = 4500
         connection.requestMethod = "GET"
         connection.instanceFollowRedirects = true
+        connection.useCaches = false
         connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
         connection.setRequestProperty("Accept", "text/html,application/xhtml+xml")
         try {
