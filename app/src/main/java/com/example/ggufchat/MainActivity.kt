@@ -237,7 +237,7 @@ fun ContextUsage(vm:ChatViewModel,pal:Pal) {
         if(vm.contextExpanded) {
             Column(Modifier.fillMaxWidth().padding(bottom=7.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
                 LinearProgressIndicator(progress=progress,modifier=Modifier.fillMaxWidth().height(5.dp),color=pal.acc,trackColor=pal.line)
-                Text("\${(progress*100).toInt()}% of the active context window in use",color=pal.mute,fontSize=11.sp)
+                Text("${(progress*100).toInt()}% of the active context window in use",color=pal.mute,fontSize=11.sp)
                 Text("Counts prompt and generated tokens currently held by llama.cpp. Context capacity changes take effect after reloading the model.",color=pal.mute,fontSize=11.sp,lineHeight=15.sp)
             }
         }
