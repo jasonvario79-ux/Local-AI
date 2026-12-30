@@ -163,7 +163,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                         continue
                     }
                     answer=cleanedRaw.ifBlank{
-                        if(webSearchAlreadyProvided) "I couldn't generate an answer from the search results. Here are the results retrieved:\\n\\n"+webContextForFallback
+                        if(webSearchAlreadyProvided) "I couldn't generate an answer from the search results. Here are the results retrieved:\n\n"+webContextForFallback
                         else "Generation failed. Try reloading the model."
                     }
                     break
@@ -220,7 +220,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                     pendingDocument=PendingDocument(format=format,title=title,content=cleanedRaw)
                     answer=cleanedRaw+"\n\nI've prepared a "+format.uppercase()+" file named "+title+". Choose a save location to create it on your phone."
                 }else answer=cleanedRaw.ifBlank{
-                    if(webSearchAlreadyProvided) "I couldn't generate an answer from the search results. Here are the results retrieved:\\n\\n"+webContextForFallback
+                    if(webSearchAlreadyProvided) "I couldn't generate an answer from the search results. Here are the results retrieved:\n\n"+webContextForFallback
                     else "The model returned an empty response. Please try again; if this repeats, reload the model."
                 }
                 break
