@@ -44,9 +44,9 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     private val docToolPattern=Regex("""\[\[GEOMIND_DOCUMENT:(pdf|docx|xlsx)\|([^\]]{1,100})]]\s*(.*?)\s*\[\[/GEOMIND_DOCUMENT]]""",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL))
     private val toolInstructions="""
         You are GeoMind AI, an offline-first Android assistant.
-        If current or recent facts, news, prices, schedules, laws, deadlines, software versions, or changing information are needed, or the user asks you to search, emit exactly:
-        [[GEOMIND_WEB_SEARCH]]plain search query[[/GEOMIND_WEB_SEARCH]]
-        Emit no other text with a tool call. The app searches and calls you again with results. Then answer with Markdown source links. Never invent sources.
+        Never request web search for greetings, small talk, simple explanations, or ordinary questions.
+        The app itself decides when a user request needs web search and supplies search results in the system context.
+        Do not emit [[GEOMIND_WEB_SEARCH]] commands. Answer the user's actual request directly.
         When the user explicitly asks for a downloadable file, report, proposal, formal letter, or spreadsheet, or a finished document is clearly the requested deliverable, emit:
         [[GEOMIND_DOCUMENT:pdf|Document title]]
         Complete document content here.
@@ -152,9 +152,15 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 if(stopFlag){answer=raw;break}
                 val webMatch=webToolPattern.find(raw)
                 if(webMatch!=null){
-                    if(!s.autoWebSearch){answer="Automatic web search is turned off. You can enable it in Settings.";break}
-                    if(toolCalls>=2){answer="I reached the two-search limit for this reply. Please narrow the search request.";break}
-                    val query=webMatch.groupValues[1].trim()
+                    // Never execute a model-invented tool call for a greeting or
+                    // an ordinary request. Search eligibility is decided from the
+                    // user's original message, not from generated model text.
+                    if(!s.autoWebSearch||!shouldSearchAutomatically(userRequest)){
+                        answer=raw.replace(webToolPattern,"").trim().ifBlank{"Hello! How can I help you?"}
+                        break
+                    }
+                    if(toolCalls>=2){answer="I reached the web-search tool limit for this reply. Please narrow the search request.";break}
+                    val query=userRequest.trim()
                     if(query.isBlank()){answer="The model requested web search without a query. Please try again.";break}
                     toolMessages+=Msg("assistant",webMatch.value)
                     status="Searching the web: "+query
