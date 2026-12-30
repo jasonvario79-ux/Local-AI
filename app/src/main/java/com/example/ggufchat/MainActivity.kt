@@ -324,7 +324,7 @@ fun SettingsDialog(vm:ChatViewModel,pal:Pal,onClose:()->Unit) {
             }
             Text("Context size applies the next time a model is loaded.",color=pal.mute,fontSize=12.sp)
         }
-    },confirmButton={TextButton({vm.saveSettings(Settings(sys,temp.toFloatOrNull()?:0.7f,maxT.toIntOrNull()?:1024,(ctx.toIntOrNull()?:4096).coerceIn(512,32768),autoWeb,thinkingEnabled,thinkingLevel));onClose()}){Text("Save",color=pal.acc)}},
+    },confirmButton={TextButton({vm.saveSettings(Settings(sys,temp.toFloatOrNull()?:0.7f,maxT.toIntOrNull()?:1024,(ctx.toIntOrNull()?:4096).coerceIn(512,8192),autoWeb,thinkingEnabled,thinkingLevel));onClose()}){Text("Save",color=pal.acc)}},
         dismissButton={TextButton(onClose){Text("Cancel",color=pal.mute)}})
 }
 
