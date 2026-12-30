@@ -235,17 +235,23 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         val memory=getApplication<Application>().getSystemService(ActivityManager::class.java)
         val info=ActivityManager.MemoryInfo()
         memory?.getMemoryInfo(info)
-        // Reserve headroom for tensor/runtime allocations and the KV cache; file size alone is not enough.
-        val ctx=settings.nCtx.coerceIn(512,8192)
-        val required=file.length()+512L*1024L*1024L+ctx.toLong()*96L*1024L
-        if(info.lowMemory||info.availMem<required){
+        // GGUF weights are memory-mapped by llama.cpp. Do not require the whole
+        // file plus a large arbitrary reserve to fit in Android's current availMem:
+        // that rejects models which other mmap-based runtimes can load.
+        val modelBytes=file.length()
+        val headroom=info.availMem-modelBytes
+        val minHeadroom=256L*1024L*1024L
+        var ctx=settings.nCtx.coerceIn(512,8192)
+        if(info.lowMemory||headroom<minHeadroom){
             modelName=null
             val available=info.availMem/(1024L*1024L)
-            val needed=required/(1024L*1024L)
-            status="Not enough free RAM to safely load this model. Available: ${available} MB; estimated minimum: ${needed} MB. Close other apps and try again."
+            val needed=(modelBytes+minHeadroom)/(1024L*1024L)
+            status="Android reports critically low memory for this model. Available: ${available} MB; minimum safety estimate: ${needed} MB. Close other apps and retry."
             return
         }
-        status="Loading $name…"
+        val reducedContext=headroom<512L*1024L*1024L&&ctx>2048
+        if(reducedContext)ctx=2048
+        status=if(reducedContext)"Free RAM is limited; loading $name with a reduced 2048-token context…" else "Loading $name…"
         modelName=null
         contextUsed=0
         contextCapacity=ctx
