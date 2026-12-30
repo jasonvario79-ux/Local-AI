@@ -225,6 +225,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
 
     fun refreshModels(){models=modelDir.listFiles{f->f.name.endsWith(".gguf",true)}?.map{it.name}?.sorted()?:emptyList()}
     private fun doLoad(name:String){
+        if(modelName!=null){bridge.nativeFree();modelName=null}
         val file=File(modelDir,name)
         if(!file.isFile||file.length()<1024L){
             modelName=null
