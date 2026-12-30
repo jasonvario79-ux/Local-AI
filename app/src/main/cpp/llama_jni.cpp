@@ -7,6 +7,13 @@
 #include "llama.h"
 #define TAG "GGUFChat"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR,TAG,__VA_ARGS__)
+static void llama_android_log(enum ggml_log_level level,const char* text,void*){
+ int priority=ANDROID_LOG_INFO;
+ if(level==GGML_LOG_LEVEL_ERROR)priority=ANDROID_LOG_ERROR;
+ else if(level==GGML_LOG_LEVEL_WARN)priority=ANDROID_LOG_WARN;
+ else if(level==GGML_LOG_LEVEL_DEBUG)priority=ANDROID_LOG_DEBUG;
+ __android_log_write(priority,TAG,text);
+}
 static llama_model*g_model=nullptr;
 static llama_context*g_ctx=nullptr;
 static std::vector<llama_token>g_cache;
@@ -16,8 +23,8 @@ static float g_tps=0.f;
 static std::string bytes_to_string(JNIEnv*env,jbyteArray a){jsize n=env->GetArrayLength(a);std::string s((size_t)n,char(0));if(n>0)env->GetByteArrayRegion(a,0,n,reinterpret_cast<jbyte*>(&s[0]));return s;}
 static void release_all(){if(g_ctx){llama_free(g_ctx);g_ctx=nullptr;}if(g_model){llama_model_free(g_model);g_model=nullptr;}g_cache.clear();g_context_used=0;g_tps=0.f;}
 extern "C" JNIEXPORT jboolean JNICALL Java_com_example_ggufchat_LlamaBridge_nativeLoad(JNIEnv*env,jobject,jstring jpath,jint n_ctx,jint n_threads){
- static bool inited=false;if(!inited){llama_backend_init();inited=true;}release_all();
- const char*path=env->GetStringUTFChars(jpath,nullptr);llama_model_params mp=llama_model_default_params();g_model=llama_model_load_from_file(path,mp);env->ReleaseStringUTFChars(jpath,path);if(!g_model)return JNI_FALSE;
+ static bool inited=false;if(!inited){llama_log_set(llama_android_log,nullptr);ggml_log_set(llama_android_log,nullptr);llama_backend_init();inited=true;}release_all();
+ const char*path=env->GetStringUTFChars(jpath,nullptr);llama_model_params mp=llama_model_default_params();mp.load_mtp=false;g_model=llama_model_load_from_file(path,mp);env->ReleaseStringUTFChars(jpath,path);if(!g_model)return JNI_FALSE;
  g_n_ctx=n_ctx;g_context_used=0;llama_context_params cp=llama_context_default_params();cp.n_ctx=n_ctx;cp.n_batch=n_ctx;cp.n_ubatch=std::min(n_ctx,256);cp.n_threads=n_threads;cp.n_threads_batch=n_threads;
  g_ctx=llama_init_from_model(g_model,cp);if(!g_ctx){LOGE("context creation failed (out of memory?)");release_all();return JNI_FALSE;}return JNI_TRUE;
 }
