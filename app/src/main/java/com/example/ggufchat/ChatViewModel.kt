@@ -307,6 +307,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                     }
                 }?:error("Could not open the selected model file.")
                 if(temp!!.length()<1024L)error("The selected GGUF file is incomplete.")
+                if(size>0&&temp!!.length()!=size)error("The imported file size does not match the source. Please import it again.")
                 val magic=ByteArray(4)
                 temp!!.inputStream().use{if(it.read(magic)!=4)error("Could not read the GGUF header.")}
                 if(!magic.contentEquals(byteArrayOf(0x47.toByte(),0x47.toByte(),0x55.toByte(),0x46.toByte())))error("Invalid GGUF file: header signature is not GGUF.")
@@ -322,7 +323,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             }catch(e:OutOfMemoryError){
                 status="Import stopped: the phone ran out of memory. Free storage/RAM and try again."
             }catch(e:Throwable){
-                status="Import failed: \${e.localizedMessage?:e.javaClass.simpleName}"
+                status="Import failed: ${e.localizedMessage?:e.javaClass.simpleName}"
             }finally{
                 temp?.delete()
                 busy=false
