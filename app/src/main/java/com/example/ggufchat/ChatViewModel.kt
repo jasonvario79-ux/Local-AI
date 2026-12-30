@@ -128,12 +128,15 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             }
             val toolMessages=mutableListOf<Msg>()
             var toolCalls=0
+            var webSearchAlreadyProvided=false
             val userRequest=history.lastOrNull{it.role=="user"}?.content.orEmpty()
             if(s.autoWebSearch&&shouldSearchAutomatically(userRequest)){
                 status="Searching the web for current information…"
-                systemPrompt+="\n\n"+runCatching{searchContext(userRequest)}.getOrElse{
+                val webContext=runCatching{searchContext(userRequest)}.getOrElse{
                     "WEB SEARCH FAILED: "+(it.localizedMessage?:"network unavailable")+". Do not claim a live search was completed."
                 }
+                systemPrompt+="\n\n"+webContext
+                webSearchAlreadyProvided=true
             }
             while(!stopFlag&&toolCalls<=2){
                 val roles=ArrayList<String>();val contents=ArrayList<ByteArray>()
@@ -155,22 +158,32 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 if(stopFlag){answer=cleanedRaw;break}
                 val webMatch=webToolPattern.find(raw)
                 if(webMatch!=null){
-                    // Never execute a model-invented tool call for a greeting or
-                    // an ordinary request. Search eligibility is decided from the
-                    // user's original message, not from generated model text.
+                    // Never let model-generated protocol text trigger a second search
+                    // when the app has already fetched and supplied search results.
                     if(!s.autoWebSearch||!shouldSearchAutomatically(userRequest)){
-                        answer=cleanToolMarkers(raw.replace(webToolPattern,"")).ifBlank{"Hello! How can I help you?"}
+                        answer=cleanToolMarkers(raw.replace(webToolPattern,"")).ifBlank{"I couldn't produce a response. Please try again."}
                         break
                     }
-                    if(toolCalls>=2){answer="I reached the web-search tool limit for this reply. Please narrow the search request.";break}
+                    if(webSearchAlreadyProvided){
+                        if(toolCalls==0){
+                            toolMessages+=Msg("user","The app has already searched the web and supplied the results above. Do NOT emit any tool command, document marker, or protocol text. Answer the user's original question directly using the supplied search results. If the results are insufficient, say so plainly.")
+                            toolCalls++
+                            continue
+                        }
+                        answer=cleanToolMarkers(raw.replace(webToolPattern,"")).ifBlank{"Search results were retrieved, but the model did not produce an answer. Try again or turn off Web Search in Settings."}
+                        break
+                    }
+                    if(toolCalls>=1){answer="I couldn't complete the web search response. Please try again.";break}
                     val query=userRequest.trim()
                     if(query.isBlank()){answer="The model requested web search without a query. Please try again.";break}
-                    toolMessages+=Msg("assistant",webMatch.value)
                     status="Searching the web: "+query
                     val context=runCatching{searchContext(query)}.getOrElse{
                         "WEB SEARCH FAILED: "+(it.localizedMessage?:"network unavailable")+". Tell the user live search could not be completed."
                     }
-                    toolMessages+=Msg("user",context);toolCalls++;continue
+                    toolMessages+=Msg("user",context)
+                    toolMessages+=Msg("user","Use the web results above to answer the original question directly. Do not emit tool commands or protocol markers.")
+                    toolCalls++
+                    continue
                 }
                 val documentMatch=docToolPattern.find(raw)
                 if(documentMatch!=null){
@@ -188,12 +201,16 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                     val title=suggestedDocumentTitle(userRequest)
                     pendingDocument=PendingDocument(format=format,title=title,content=cleanedRaw)
                     answer=cleanedRaw+"\n\nI've prepared a "+format.uppercase()+" file named "+title+". Choose a save location to create it on your phone."
-                }else answer=cleanedRaw
+                }else answer=cleanedRaw.ifBlank{
+                    if(webSearchAlreadyProvided) "Web search finished, but the model returned no answer. Please retry, or disable Web Search in Settings."
+                    else "The model returned an empty response. Please try again; if this repeats, reload the model."
+                }
                 break
             }
             if(toolCalls>2&&answer.isBlank())answer="I reached the web-search tool limit for this reply. Please narrow the search request."
             if(stopFlag&&answer.isBlank())answer="Generation stopped."
-            update(id){chat->chat.copy(msgs=chat.msgs.dropLast(1)+if(answer.isBlank())emptyList() else listOf(Msg("assistant",answer)))}
+            if(answer.isBlank())answer="I couldn't generate a response. Please try again. If this happens only with Web Search enabled, turn it off in Settings and retry."
+            update(id){chat->chat.copy(msgs=chat.msgs.dropLast(1)+Msg("assistant",answer))}
             val tps=bridge.nativeSpeed();status=if(tps>0f)"%.1f tokens/sec".format(tps) else "";busy=false;saveChats()
         }
     }
