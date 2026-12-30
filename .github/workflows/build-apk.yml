@@ -1,4 +1,5 @@
 name: Build APK
+# Fresh rebuild trigger: replace the previously queued run.
 on:
   push:
     branches: [main, master, "geomind-ai/**", "feature/**"]
