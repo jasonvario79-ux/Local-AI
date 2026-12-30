@@ -7,6 +7,10 @@ on:
 env:
   LLAMA_TAG: b12005
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
