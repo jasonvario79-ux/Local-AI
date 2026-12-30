@@ -10,7 +10,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -20,6 +21,7 @@ data class Msg(val role:String,val content:String)
 data class Chat(val id:String,val title:String,val msgs:List<Msg>)
 data class Settings(val system:String="",val temp:Float=0.7f,val maxTokens:Int=1024,val nCtx:Int=4096,val autoWebSearch:Boolean=true,val thinkingEnabled:Boolean=false,val thinkingLevel:String="Medium")
 data class PendingDocument(val id:String=UUID.randomUUID().toString(),val format:String,val title:String,val content:String)
+private data class SearchAttempt(val context:String?=null,val error:String?=null)
 
 class ChatViewModel(app:Application):AndroidViewModel(app) {
     private val bridge=LlamaBridge()
@@ -112,7 +114,12 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     fun stop(){stopFlag=true}
     private fun generate(id:String){
         val history=chats.first{it.id==id}.msgs
-        update(id){it.copy(msgs=it.msgs+Msg("assistant",""))};busy=true;stopFlag=false;val s=settings
+        val s=settings
+        val needsAutomaticSearch=s.autoWebSearch&&shouldSearchAutomatically(history.lastOrNull{it.role=="user"}?.content.orEmpty())
+        update(id){it.copy(msgs=it.msgs+Msg("assistant",""))}
+        busy=true
+        stopFlag=false
+        status=if(needsAutomaticSearch)"Searching the web…" else "Preparing prompt…"
         viewModelScope.launch(Dispatchers.Default){
             var answer=""
             var systemPrompt=buildString{
@@ -132,25 +139,31 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             var webSearchAlreadyProvided=false
             var webContextForFallback=""
             val userRequest=history.lastOrNull{it.role=="user"}?.content.orEmpty()
-            if(s.autoWebSearch&&shouldSearchAutomatically(userRequest)){
+            if(needsAutomaticSearch){
                 status="Searching the web…"
-                val webContext=runCatching{withTimeout(10000L){searchContext(userRequest)}}.getOrElse{
-                    "WEB SEARCH FAILED: "+(it.localizedMessage?:"network unavailable")+". Do not claim a live search was completed."
+                val attempt=fetchSearchContext(userRequest)
+                val webContext=attempt.context
+                if(webContext==null){
+                    answer=attempt.error?: "Web search failed. Please try again."
+                }else{
+                    systemPrompt+="\n\nFresh web search evidence (prioritize these current sources over memorized facts):\n"+webContext+"\nAnswer the original user question directly using these results. If results contradict your prior knowledge, trust the dated current sources. Do not output tool markers."
+                    toolMessages+=Msg("user","Fresh web search results for your original question:\n"+webContext+"\nUse these current sources as the authority, then answer the original question directly in plain text. Do not repeat the search command or output any protocol marker.")
+                    webContextForFallback=webContext
+                    webSearchAlreadyProvided=true
                 }
-                systemPrompt+="\n\nFresh web search evidence (prioritize these current sources over memorized facts):\n"+webContext+"\nAnswer the original user question directly using these results. If results contradict your prior knowledge, trust the dated current sources. Do not output tool markers."
-                toolMessages+=Msg("user","Fresh web search results for your original question:\n"+webContext+"\nUse these current sources as the authority, then answer the original question directly in plain text. Do not repeat the search command or output any protocol marker.")
-                webContextForFallback=webContext
-                webSearchAlreadyProvided=true
             }
-            while(!stopFlag&&toolCalls<=2){
+            if(answer.isBlank()) while(!stopFlag&&toolCalls<=2){
                 val roles=ArrayList<String>();val contents=ArrayList<ByteArray>()
                 roles+="system";contents+=systemPrompt.toByteArray(Charsets.UTF_8)
                 (history+toolMessages).forEach{roles+=it.role;contents+=it.content.toByteArray(Charsets.UTF_8)}
-                status="Thinking…"
+                status="Preparing prompt…"
                 val output=StringBuilder()
                 val code=try{bridge.nativeGenerate(roles.toTypedArray(),contents.toTypedArray(),s.temp,s.maxTokens){bytes->
                     output.append(String(bytes,Charsets.UTF_8))
-                    if(output.isNotEmpty())status="Generating…"
+                    val partial=output.toString()
+                    val thinkStart=partial.lastIndexOf("<think>",ignoreCase=true)
+                    val thinkEnd=partial.lastIndexOf("</think>",ignoreCase=true)
+                    status=if(thinkStart>thinkEnd) "Thinking…" else "Generating…"
                     val visible=hideCommands(output.toString())
                     update(id){chat->chat.copy(msgs=chat.msgs.dropLast(1)+Msg("assistant",visible))}
                     refreshContextUsage()
@@ -199,8 +212,11 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                     val query=userRequest.trim()
                     if(query.isBlank()){answer="The model requested web search without a query. Please try again.";break}
                     status="Searching the web…"
-                    val context=runCatching{withTimeout(10000L){searchContext(query)}}.getOrElse{
-                        "WEB SEARCH FAILED: "+(it.localizedMessage?:"network unavailable")+". Tell the user live search could not be completed."
+                    val attempt=fetchSearchContext(query)
+                    val context=attempt.context
+                    if(context==null){
+                        answer=attempt.error?: "Web search failed. Please try again."
+                        break
                     }
                     toolMessages+=Msg("user",context)
                     toolMessages+=Msg("user","Use the web results above to answer the original question directly. Do not emit tool commands or protocol markers.")
@@ -237,6 +253,19 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         }
     }
 
+    private suspend fun fetchSearchContext(query:String):SearchAttempt{
+        return try{
+            val context=withTimeoutOrNull(9000L){searchContext(query)}
+            if(context==null) SearchAttempt(error="Web search timed out after 9 seconds. Check your connection or try again.")
+            else if(context.startsWith("No web search results were returned")) SearchAttempt(error="No web results were found. Try a different query.")
+            else SearchAttempt(context=context)
+        }catch(cancelled:CancellationException){
+            throw cancelled
+        }catch(error:Exception){
+            SearchAttempt(error="Web search failed: "+(error.localizedMessage?: "network unavailable")+". Check your internet connection and try again.")
+        }
+    }
+
     private suspend fun searchContext(query:String):String{
         val results=WebSearch.search(query)
         if(results.isEmpty())return "No web search results were returned for: "+query
@@ -253,7 +282,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
 
     private fun shouldSearchAutomatically(query:String):Boolean{
         val changing=Regex("""\b(latest|current|currently|today|tonight|yesterday|tomorrow|recent|newest|this week|this month|this year|2026|2027|news|weather|forecast|price|prices|cost|exchange rate|deadline|admission|scholarship|visa|law|regulation|policy|election|president|minister|ceo|stock|schedule|opening hours|available now|live score|result|update|version)\b""",RegexOption.IGNORE_CASE)
-        val explicit=Regex("""\b(search|google|look up|browse|check online|web search)\b""",RegexOption.IGNORE_CASE)
+        val explicit=Regex("""\b(search|google|look up|browse|check online|web search|search koro|search kore|khuj|khuje|ber koro)\b|খুঁজে|খোঁজ|সার্চ""",RegexOption.IGNORE_CASE)
         return changing.containsMatchIn(query)||explicit.containsMatchIn(query)
     }
 
