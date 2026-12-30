@@ -300,6 +300,7 @@ fun SettingsDialog(vm:ChatViewModel,pal:Pal,onClose:()->Unit) {
             OutlinedTextField(temp,{temp=it},label={Text("Temperature")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth())
             OutlinedTextField(maxT,{maxT=it},label={Text("Max tokens per reply")},singleLine=true,keyboardOptions=num,modifier=Modifier.fillMaxWidth())
             OutlinedTextField(ctx,{ctx=it},label={Text("Context size")},singleLine=true,keyboardOptions=num,modifier=Modifier.fillMaxWidth())
+            Text("Mobile-safe range: 512–8192 tokens. Larger contexts can cause memory pressure and app crashes.",color=pal.mute,fontSize=12.sp)
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Checkbox(checked=thinkingEnabled,onCheckedChange={thinkingEnabled=it})
                 Column(Modifier.weight(1f)) {
