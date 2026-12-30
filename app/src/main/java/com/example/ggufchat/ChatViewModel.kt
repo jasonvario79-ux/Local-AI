@@ -236,7 +236,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         val info=ActivityManager.MemoryInfo()
         memory?.getMemoryInfo(info)
         // Reserve headroom for tensor/runtime allocations and the KV cache; file size alone is not enough.
-
+        val ctx=settings.nCtx.coerceIn(512,8192)
         val required=file.length()+512L*1024L*1024L+ctx.toLong()*96L*1024L
         if(info.lowMemory||info.availMem<required){
             modelName=null
@@ -245,7 +245,6 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             status="Not enough free RAM to safely load this model. Available: ${available} MB; estimated minimum: ${needed} MB. Close other apps and try again."
             return
         }
-        val ctx=settings.nCtx.coerceIn(512,8192)
         status="Loading $name…"
         modelName=null
         contextUsed=0
