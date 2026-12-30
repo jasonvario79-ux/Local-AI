@@ -56,6 +56,8 @@ fun App(vm: ChatViewModel) {
         var showModel by remember { mutableStateOf(false) }; var showSet by remember { mutableStateOf(false) }
         var showTools by remember { mutableStateOf(false) }; var showSearch by remember { mutableStateOf(false) }
         var exportChat by remember { mutableStateOf<Chat?>(null) }
+        var composerText by remember { mutableStateOf("") }
+        var isEditing by remember { mutableStateOf(false) }
         val context = LocalContext.current
         fun saveAutomaticDocument(uri: android.net.Uri?, request: PendingDocument?) {
             if (request == null) return
@@ -119,12 +121,18 @@ fun App(vm: ChatViewModel) {
         val docxPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.wordprocessingml.document")) { uri -> saveExport(uri, "docx") }
         val xlsxPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) { uri -> saveExport(uri, "xlsx") }
         val chat = vm.chats.firstOrNull { it.id == vm.curId }
-        ModalNavigationDrawer(drawerState=drawer,drawerContent={ ModalDrawerSheet(drawerContainerColor=pal.side) { Sidebar(vm,pal) { scope.launch { drawer.close() } } } }) {
+        ModalNavigationDrawer(drawerState=drawer,drawerContent={ ModalDrawerSheet(drawerContainerColor=pal.side) { Sidebar(vm,pal,onSettings={showSet=true}) { scope.launch { drawer.close() } } } }) {
             Column(Modifier.fillMaxSize().background(pal.bg).safeDrawingPadding()) {
-                TopBar(vm,pal,{scope.launch{drawer.open()}},{showModel=true},{showSet=true},{showTools=true})
-                Box(Modifier.weight(1f).fillMaxWidth()) { if(chat==null||chat.msgs.isEmpty()) Empty(vm,pal) else Messages(chat,vm,pal) }
+                TopBar(vm,pal,{scope.launch{drawer.open()}},{showModel=true},{showTools=true})
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if(chat==null||chat.msgs.isEmpty()) Empty(vm,pal)
+                    else Messages(chat,vm,pal,onEdit={edited->composerText=edited;isEditing=true})
+                }
                 if(vm.status.isNotBlank()) Text(vm.status,color=pal.mute,fontSize=13.sp,textAlign=TextAlign.Center,modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp))
-                Composer(vm,pal)
+                ContextUsage(vm,pal)
+                Composer(vm,pal,composerText,{composerText=it},isEditing,{
+                    vm.cancelEdit();isEditing=false
+                },onSend={isEditing=false})
             }
         }
         if(showModel) ModelDialog(vm,pal,{picker.launch(arrayOf("*/*"))}){showModel=false}
@@ -142,24 +150,34 @@ fun App(vm: ChatViewModel) {
     }
 }
 @Composable
-fun TopBar(vm:ChatViewModel,pal:Pal,onMenu:()->Unit,onModel:()->Unit,onSettings:()->Unit,onTools:()->Unit) {
+fun TopBar(vm:ChatViewModel,pal:Pal,onMenu:()->Unit,onModel:()->Unit,onTools:()->Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
         TextButton(onMenu){Text("☰",color=pal.ink,fontSize=20.sp)}
         Text(vm.modelName?:"No model — tap to import",color=pal.ink,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
             modifier=Modifier.weight(1f,fill=false).clip(RoundedCornerShape(20.dp)).background(pal.card).border(1.dp,pal.line,RoundedCornerShape(20.dp)).clickable(onClick=onModel).padding(horizontal=14.dp,vertical=6.dp))
-        Spacer(Modifier.weight(1f)); TextButton(onTools){Text("Tools",color=pal.ink)}; TextButton(onSettings){Text("Settings",color=pal.ink)}
+        Spacer(Modifier.weight(1f)); TextButton(onTools){Text("Tools",color=pal.ink)}
     }
 }
 @Composable
-fun Sidebar(vm:ChatViewModel,pal:Pal,close:()->Unit) {
+fun Sidebar(vm:ChatViewModel,pal:Pal,onSettings:()->Unit,close:()->Unit) {
     Column(Modifier.fillMaxHeight().padding(12.dp)) {
         Text("GeoMind AI",fontFamily=FontFamily.Serif,fontSize=22.sp,color=pal.ink,modifier=Modifier.padding(8.dp))
         Button(onClick={vm.newChat();close()},modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=pal.acc,contentColor=Color.White)){Text("+ New chat")}
         Spacer(Modifier.height(12.dp))
-        LazyColumn { items(vm.chats.reversed(),key={it.id}){c-> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if(c.id==vm.curId)pal.line else Color.Transparent).clickable{vm.open(c.id);close()}.padding(10.dp),verticalAlignment=Alignment.CenterVertically){
-            Text(c.title,Modifier.weight(1f),color=pal.ink,maxLines=1,overflow=TextOverflow.Ellipsis)
-            Text("✕",color=pal.mute,modifier=Modifier.clickable{vm.delete(c.id)}.padding(4.dp))
-        }}}
+        LazyColumn(Modifier.weight(1f)) {
+            items(vm.chats.reversed(),key={it.id}){c-> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if(c.id==vm.curId)pal.line else Color.Transparent).clickable{vm.open(c.id);close()}.padding(10.dp),verticalAlignment=Alignment.CenterVertically){
+                Text(c.title,Modifier.weight(1f),color=pal.ink,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text("✕",color=pal.mute,modifier=Modifier.clickable{vm.delete(c.id)}.padding(4.dp))
+            }}
+        }
+        Divider(color=pal.line,modifier=Modifier.padding(vertical=8.dp))
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable{onSettings();close()}.padding(horizontal=12.dp,vertical=14.dp),
+            verticalAlignment=Alignment.CenterVertically
+        ) {
+            Text("⚙",color=pal.ink,fontSize=19.sp)
+            Text("Settings",color=pal.ink,fontSize=15.sp,modifier=Modifier.padding(start=12.dp))
+        }
     }
 }
 @Composable
@@ -170,34 +188,87 @@ fun Empty(vm:ChatViewModel,pal:Pal) {
     }
 }
 @Composable
-fun Messages(chat:Chat,vm:ChatViewModel,pal:Pal) {
+fun Messages(chat:Chat,vm:ChatViewModel,pal:Pal,onEdit:(String)->Unit) {
     val list=chat.msgs
     LazyColumn(Modifier.fillMaxSize(),reverseLayout=true,contentPadding=PaddingValues(horizontal=16.dp,vertical=8.dp)) {
-        items(list.size){k->val i=list.size-1-k; Bubble(list[i],i==list.size-1,vm,pal)}
+        items(list.size){k->
+            val i=list.size-1-k
+            Bubble(chat,list[i],i,i==list.size-1,vm,pal,onEdit)
+        }
     }
 }
 @Composable
-fun Bubble(m:Msg,isLast:Boolean,vm:ChatViewModel,pal:Pal) {
+fun Bubble(chat:Chat,m:Msg,messageIndex:Int,isLast:Boolean,vm:ChatViewModel,pal:Pal,onEdit:(String)->Unit) {
     val clip=LocalClipboardManager.current
     if(m.role=="user") Box(Modifier.fillMaxWidth().padding(start=48.dp,top=8.dp,bottom=8.dp),Alignment.CenterEnd) {
         Text(m.content,color=pal.ink,fontSize=16.sp,modifier=Modifier.clip(RoundedCornerShape(16.dp)).background(pal.user).padding(horizontal=14.dp,vertical=9.dp))
     } else Column(Modifier.fillMaxWidth().padding(vertical=8.dp)) {
         if(m.content.isEmpty()) Text("●",color=pal.acc) else Markdown(m.content,pal)
-        if(m.content.isNotEmpty()&&!(vm.busy&&isLast)) Row {
-            TextButton({clip.setText(AnnotatedString(m.content))}){Text("Copy",color=pal.mute,fontSize=13.sp)}
-            if(isLast) TextButton({vm.retry()}){Text("Retry",color=pal.mute,fontSize=13.sp)}
+        if(m.content.isNotEmpty()&&!(vm.busy&&isLast)) Row(verticalAlignment=Alignment.CenterVertically) {
+            IconButton(onClick={
+                val edited=vm.beginEditForAssistant(messageIndex)
+                if(edited!=null)onEdit(edited)
+            },enabled=!vm.busy,modifier=Modifier.size(36.dp)) {
+                Text("✎",color=pal.mute,fontSize=19.sp)
+            }
+            IconButton(onClick={vm.retryAtAssistant(messageIndex)},enabled=!vm.busy,modifier=Modifier.size(36.dp)) {
+                Text("↻",color=pal.mute,fontSize=21.sp)
+            }
+            IconButton(onClick={clip.setText(AnnotatedString(m.content))},modifier=Modifier.size(36.dp)) {
+                Text("⧉",color=pal.mute,fontSize=19.sp)
+            }
         }
     }
 }
 @Composable
-fun Composer(vm:ChatViewModel,pal:Pal) {
-    var text by remember{mutableStateOf("")}; val shape=RoundedCornerShape(22.dp)
-    Row(Modifier.padding(12.dp).fillMaxWidth().clip(shape).background(pal.card).border(1.dp,pal.line,shape).padding(start=16.dp,end=8.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.Bottom) {
-        Box(Modifier.weight(1f).padding(vertical=8.dp)) {
-            if(text.isEmpty()) Text("Message your local model",color=pal.mute,fontSize=16.sp)
-            BasicTextField(text,{text=it},modifier=Modifier.fillMaxWidth(),maxLines=6,textStyle=TextStyle(color=pal.ink,fontSize=16.sp),cursorBrush=SolidColor(pal.acc))
+fun ContextUsage(vm:ChatViewModel,pal:Pal) {
+    if(vm.modelName==null)return
+    val capacity=vm.contextCapacity.coerceAtLeast(1)
+    val used=vm.contextUsed.coerceAtLeast(0)
+    val progress=(used.toFloat()/capacity.toFloat()).coerceIn(0f,1f)
+    Column(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable{vm.toggleContextExpanded()}.padding(vertical=5.dp),
+            verticalAlignment=Alignment.CenterVertically
+        ) {
+            Text("Context $used / $capacity",color=pal.mute,fontSize=12.sp,modifier=Modifier.weight(1f))
+            Text(if(vm.contextExpanded)"⌃" else "⌄",color=pal.mute,fontSize=16.sp)
         }
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(pal.acc).clickable{if(vm.busy)vm.stop() else if(text.isNotBlank()){vm.send(text.trim());text=""}},Alignment.Center){Text(if(vm.busy)"■" else "↑",color=Color.White,fontSize=18.sp)}
+        if(vm.contextExpanded) {
+            Column(Modifier.fillMaxWidth().padding(bottom=7.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                LinearProgressIndicator(progress=progress,modifier=Modifier.fillMaxWidth().height(5.dp),color=pal.acc,trackColor=pal.line)
+                Text("\${(progress*100).toInt()}% of the active context window in use",color=pal.mute,fontSize=11.sp)
+                Text("Counts prompt and generated tokens currently held by llama.cpp. Context capacity changes take effect after reloading the model.",color=pal.mute,fontSize=11.sp,lineHeight=15.sp)
+            }
+        }
+    }
+}
+@Composable
+fun Composer(
+    vm:ChatViewModel,
+    pal:Pal,
+    text:String,
+    onTextChange:(String)->Unit,
+    isEditing:Boolean,
+    onCancelEdit:()->Unit,
+    onSend:()->Unit
+) {
+    val shape=RoundedCornerShape(22.dp)
+    Column(Modifier.padding(12.dp).fillMaxWidth()) {
+        if(isEditing) Row(Modifier.fillMaxWidth().padding(start=8.dp,bottom=5.dp),verticalAlignment=Alignment.CenterVertically) {
+            Text("Editing message",color=pal.mute,fontSize=12.sp,modifier=Modifier.weight(1f))
+            TextButton(onCancelEdit){Text("Cancel",color=pal.acc,fontSize=12.sp)}
+        }
+        Row(Modifier.fillMaxWidth().clip(shape).background(pal.card).border(1.dp,pal.line,shape).padding(start=16.dp,end=8.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.Bottom) {
+            Box(Modifier.weight(1f).padding(vertical=8.dp)) {
+                if(text.isEmpty()) Text("Message your local model",color=pal.mute,fontSize=16.sp)
+                BasicTextField(text,onTextChange,modifier=Modifier.fillMaxWidth(),maxLines=6,textStyle=TextStyle(color=pal.ink,fontSize=16.sp),cursorBrush=SolidColor(pal.acc))
+            }
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(pal.acc).clickable{
+                if(vm.busy)vm.stop()
+                else if(text.isNotBlank()){vm.send(text.trim());onTextChange("");onSend()}
+            },Alignment.Center){Text(if(vm.busy)"■" else "↑",color=Color.White,fontSize=18.sp)}
+        }
     }
 }
 @Composable
@@ -220,6 +291,8 @@ fun SettingsDialog(vm:ChatViewModel,pal:Pal,onClose:()->Unit) {
     var maxT by remember{mutableStateOf(vm.settings.maxTokens.toString())}
     var ctx by remember{mutableStateOf(vm.settings.nCtx.toString())}
     var autoWeb by remember{mutableStateOf(vm.settings.autoWebSearch)}
+    var thinkingEnabled by remember{mutableStateOf(vm.settings.thinkingEnabled)}
+    var thinkingLevel by remember{mutableStateOf(vm.settings.thinkingLevel)}
     val num=KeyboardOptions(keyboardType=KeyboardType.Number)
     AlertDialog(onDismissRequest=onClose,containerColor=pal.bg,title={Text("Settings",fontFamily=FontFamily.Serif,color=pal.ink)},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -227,6 +300,21 @@ fun SettingsDialog(vm:ChatViewModel,pal:Pal,onClose:()->Unit) {
             OutlinedTextField(temp,{temp=it},label={Text("Temperature")},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),modifier=Modifier.fillMaxWidth())
             OutlinedTextField(maxT,{maxT=it},label={Text("Max tokens per reply")},singleLine=true,keyboardOptions=num,modifier=Modifier.fillMaxWidth())
             OutlinedTextField(ctx,{ctx=it},label={Text("Context size")},singleLine=true,keyboardOptions=num,modifier=Modifier.fillMaxWidth())
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Checkbox(checked=thinkingEnabled,onCheckedChange={thinkingEnabled=it})
+                Column(Modifier.weight(1f)) {
+                    Text("Thinking mode",color=pal.ink)
+                    Text("Use additional reasoning guidance; higher levels may take longer.",color=pal.mute,fontSize=12.sp)
+                }
+            }
+            if(thinkingEnabled) {
+                Text("Thinking level",color=pal.ink,fontSize=13.sp)
+                Row(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
+                    listOf("Low","Medium","High").forEach { level ->
+                        FilterChip(selected=thinkingLevel==level,onClick={thinkingLevel=level},label={Text(level)})
+                    }
+                }
+            }
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Checkbox(checked=autoWeb,onCheckedChange={autoWeb=it})
                 Column(Modifier.weight(1f)) {
@@ -236,7 +324,7 @@ fun SettingsDialog(vm:ChatViewModel,pal:Pal,onClose:()->Unit) {
             }
             Text("Context size applies the next time a model is loaded.",color=pal.mute,fontSize=12.sp)
         }
-    },confirmButton={TextButton({vm.saveSettings(Settings(sys,temp.toFloatOrNull()?:0.7f,maxT.toIntOrNull()?:1024,(ctx.toIntOrNull()?:4096).coerceIn(512,32768),autoWeb));onClose()}){Text("Save",color=pal.acc)}},
+    },confirmButton={TextButton({vm.saveSettings(Settings(sys,temp.toFloatOrNull()?:0.7f,maxT.toIntOrNull()?:1024,(ctx.toIntOrNull()?:4096).coerceIn(512,32768),autoWeb,thinkingEnabled,thinkingLevel));onClose()}){Text("Save",color=pal.acc)}},
         dismissButton={TextButton(onClose){Text("Cancel",color=pal.mute)}})
 }
 
