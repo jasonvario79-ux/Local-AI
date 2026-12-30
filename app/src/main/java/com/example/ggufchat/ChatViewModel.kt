@@ -111,7 +111,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                         "High"->"Use a thorough reasoning pass. Decompose multi-step tasks, check assumptions and calculations, compare relevant alternatives, and verify consistency before answering. Keep private working private; present the conclusion and concise supporting rationale, not hidden chain-of-thought."
                         else->"Use a balanced reasoning pass. Consider the important steps and assumptions, check consistency, then give a clear answer with concise supporting rationale."
                     }
-                    append("\\n\\nThinking mode (").append(s.thinkingLevel).append("): ").append(guidance)
+                    append("\n\nThinking mode (").append(s.thinkingLevel).append("): ").append(guidance)
                 }
             }
             val toolMessages=mutableListOf<Msg>()
