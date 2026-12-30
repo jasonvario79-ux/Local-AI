@@ -128,7 +128,14 @@ fun App(vm: ChatViewModel) {
                     if(chat==null||chat.msgs.isEmpty()) Empty(vm,pal)
                     else Messages(chat,vm,pal,onEdit={edited->composerText=edited;isEditing=true})
                 }
-                if(vm.status.isNotBlank()) Text(vm.status,color=pal.mute,fontSize=13.sp,textAlign=TextAlign.Center,modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp))
+                if(vm.busy) {
+                    LinearProgressIndicator(
+                        modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp).height(3.dp),
+                        color=pal.acc,
+                        trackColor=pal.line
+                    )
+                }
+                if(vm.status.isNotBlank()) Text(vm.status,color=pal.mute,fontSize=13.sp,textAlign=TextAlign.Center,modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp, vertical=3.dp))
                 ContextUsage(vm,pal)
                 Composer(vm,pal,composerText,{composerText=it},isEditing,{
                     vm.cancelEdit();isEditing=false
