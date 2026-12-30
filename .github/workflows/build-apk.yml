@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 
 env:
-  LLAMA_TAG: b4940
+  LLAMA_TAG: b12005
 
 jobs:
   build:
