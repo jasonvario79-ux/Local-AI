@@ -10,7 +10,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -319,7 +318,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 if(!temp!!.renameTo(out))error("Could not finalize the imported model file.")
                 temp=null
                 refreshModels()
-                withContext(Dispatchers.Main){doLoad(name)}
+                doLoad(name)
             }catch(e:OutOfMemoryError){
                 status="Import stopped: the phone ran out of memory. Free storage/RAM and try again."
             }catch(e:Throwable){
