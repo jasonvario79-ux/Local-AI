@@ -239,7 +239,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             modelName=null
             val available=info.availMem/(1024L*1024L)
             val needed=required/(1024L*1024L)
-            status="Not enough free RAM to safely load this model. Available: \${available} MB; estimated minimum: \${needed} MB. Close other apps and try again."
+            status="Not enough free RAM to safely load this model. Available: ${available} MB; estimated minimum: ${needed} MB. Close other apps and try again."
             return
         }
         val ctx=settings.nCtx.coerceIn(512,8192)
@@ -260,7 +260,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         }catch(e:Throwable){
             modelName=null
             runCatching{bridge.nativeFree()}
-            status="Model load failed: \${e.localizedMessage?:e.javaClass.simpleName}"
+            status="Model load failed: ${e.localizedMessage?:e.javaClass.simpleName}"
         }
     }
     fun loadModel(name:String){if(busy)return;busy=true;viewModelScope.launch(Dispatchers.Default){try{doLoad(name)}finally{busy=false}}}
