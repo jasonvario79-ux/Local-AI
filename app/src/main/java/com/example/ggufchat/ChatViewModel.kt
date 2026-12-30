@@ -49,9 +49,9 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     private val anyToolMarkerPattern=Regex("""\[\[\s*/?\s*GEOMIND_(?:WEB_SEARCH|DOCUMENT)(?:\s*[:|][^\]]*)?\s*]]""",RegexOption.IGNORE_CASE)
     private val toolInstructions="""
         You are GeoMind AI, an offline-first Android assistant.
-        Never request web search for greetings, small talk, simple explanations, or ordinary questions.
-        The app itself decides when a user request needs web search and supplies search results in the system context.
-        Do not emit [[GEOMIND_WEB_SEARCH]] commands. Answer the user's actual request directly.
+        The app may perform web search automatically when the user explicitly requests it, or when current information is needed.
+        If fresh web search results are supplied in the system context, use them to answer the original request directly.
+        Do not claim that web search is unavailable or refuse an explicit search request. Do not emit [[GEOMIND_WEB_SEARCH]] commands; the app handles search execution.
         When the user explicitly asks for a downloadable file, report, proposal, formal letter, or spreadsheet, or a finished document is clearly the requested deliverable, emit:
         [[GEOMIND_DOCUMENT:pdf|Document title]]
         Complete document content here.
