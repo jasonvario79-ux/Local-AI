@@ -235,7 +235,9 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         val memory=getApplication<Application>().getSystemService(ActivityManager::class.java)
         val info=ActivityManager.MemoryInfo()
         memory?.getMemoryInfo(info)
-        val required=file.length()+256L*1024L*1024L
+        // Reserve headroom for tensor/runtime allocations and the KV cache; file size alone is not enough.
+
+        val required=file.length()+512L*1024L*1024L+ctx.toLong()*96L*1024L
         if(info.lowMemory||info.availMem<required){
             modelName=null
             val available=info.availMem/(1024L*1024L)
@@ -252,7 +254,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             val ok=bridge.nativeLoad(file.absolutePath,ctx,threads)
             modelName=if(ok)name else null
             refreshContextUsage()
-            status=if(ok)"" else "Could not load $name. This build supports Qwen3.5; check GGUF integrity and available RAM."
+            status=if(ok)"" else "Could not load $name. Check the native error in Android logcat (tag: GGUFChat). For Qwen3.5 Q4_K_M, close other apps and try a 2048-token context."
             if(ok)prefs.edit().putString("last",name).apply()
         }catch(e:OutOfMemoryError){
             modelName=null
