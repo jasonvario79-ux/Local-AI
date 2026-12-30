@@ -129,6 +129,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             val toolMessages=mutableListOf<Msg>()
             var toolCalls=0
             var webSearchAlreadyProvided=false
+            var webContextForFallback=""
             val userRequest=history.lastOrNull{it.role=="user"}?.content.orEmpty()
             if(s.autoWebSearch&&shouldSearchAutomatically(userRequest)){
                 status="Searching the web for current information…"
@@ -136,6 +137,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                     "WEB SEARCH FAILED: "+(it.localizedMessage?:"network unavailable")+". Do not claim a live search was completed."
                 }
                 systemPrompt+="\n\n"+webContext
+                webContextForFallback=webContext
                 webSearchAlreadyProvided=true
             }
             while(!stopFlag&&toolCalls<=2){
@@ -154,8 +156,24 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 val raw=output.toString().trim()
                 val cleanedRaw=cleanToolMarkers(raw)
                 if(code == -1){answer="This conversation no longer fits in the context window. Start a new chat, or raise the context size in Settings and reload the model.";break}
-                if(code == -2){answer=cleanedRaw.ifBlank{"Generation failed. Try reloading the model."};break}
+                if(code == -2){
+                    if(webSearchAlreadyProvided&&toolCalls==0&&!stopFlag){
+                        toolMessages+=Msg("user","Your previous attempt returned no usable answer. Use the web search results already supplied in the system context. Answer the original question in plain text now. Do not emit any tool or document markers.")
+                        toolCalls++
+                        continue
+                    }
+                    answer=cleanedRaw.ifBlank{
+                        if(webSearchAlreadyProvided) "I couldn't generate an answer from the search results. Here are the results retrieved:\\n\\n"+webContextForFallback
+                        else "Generation failed. Try reloading the model."
+                    }
+                    break
+                }
                 if(stopFlag){answer=cleanedRaw;break}
+                if(webSearchAlreadyProvided&&cleanedRaw.isBlank()&&toolCalls==0&&!stopFlag){
+                    toolMessages+=Msg("user","Your previous attempt returned an empty response. Answer the original question directly in plain text using the web search results already supplied above. Do not emit tool commands, document markers, or protocol text.")
+                    toolCalls++
+                    continue
+                }
                 val webMatch=webToolPattern.find(raw)
                 if(webMatch!=null){
                     // Never let model-generated protocol text trigger a second search
@@ -202,7 +220,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                     pendingDocument=PendingDocument(format=format,title=title,content=cleanedRaw)
                     answer=cleanedRaw+"\n\nI've prepared a "+format.uppercase()+" file named "+title+". Choose a save location to create it on your phone."
                 }else answer=cleanedRaw.ifBlank{
-                    if(webSearchAlreadyProvided) "Web search finished, but the model returned no answer. Please retry, or disable Web Search in Settings."
+                    if(webSearchAlreadyProvided) "I couldn't generate an answer from the search results. Here are the results retrieved:\\n\\n"+webContextForFallback
                     else "The model returned an empty response. Please try again; if this repeats, reload the model."
                 }
                 break
