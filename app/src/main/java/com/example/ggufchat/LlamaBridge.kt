@@ -17,4 +17,6 @@ class LlamaBridge {
     ): Int
     external fun nativeFree()
     external fun nativeSpeed(): Float
+    external fun nativeContextUsed(): Int
+    external fun nativeContextCapacity(): Int
 }
