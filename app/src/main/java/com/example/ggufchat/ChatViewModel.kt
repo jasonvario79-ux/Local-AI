@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -132,8 +133,8 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             var webContextForFallback=""
             val userRequest=history.lastOrNull{it.role=="user"}?.content.orEmpty()
             if(s.autoWebSearch&&shouldSearchAutomatically(userRequest)){
-                status="Searching the web for current information…"
-                val webContext=runCatching{searchContext(userRequest)}.getOrElse{
+                status="Searching the web…"
+                val webContext=runCatching{withTimeout(10000L){searchContext(userRequest)}}.getOrElse{
                     "WEB SEARCH FAILED: "+(it.localizedMessage?:"network unavailable")+". Do not claim a live search was completed."
                 }
                 systemPrompt+="\n\nFresh web search evidence (prioritize these current sources over memorized facts):\n"+webContext+"\nAnswer the original user question directly using these results. If results contradict your prior knowledge, trust the dated current sources. Do not output tool markers."
@@ -145,9 +146,11 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 val roles=ArrayList<String>();val contents=ArrayList<ByteArray>()
                 roles+="system";contents+=systemPrompt.toByteArray(Charsets.UTF_8)
                 (history+toolMessages).forEach{roles+=it.role;contents+=it.content.toByteArray(Charsets.UTF_8)}
+                status="Thinking…"
                 val output=StringBuilder()
                 val code=try{bridge.nativeGenerate(roles.toTypedArray(),contents.toTypedArray(),s.temp,s.maxTokens){bytes->
                     output.append(String(bytes,Charsets.UTF_8))
+                    if(output.isNotEmpty())status="Generating…"
                     val visible=hideCommands(output.toString())
                     update(id){chat->chat.copy(msgs=chat.msgs.dropLast(1)+Msg("assistant",visible))}
                     refreshContextUsage()
@@ -195,8 +198,8 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                     if(toolCalls>=1){answer="I couldn't complete the web search response. Please try again.";break}
                     val query=userRequest.trim()
                     if(query.isBlank()){answer="The model requested web search without a query. Please try again.";break}
-                    status="Searching the web: "+query
-                    val context=runCatching{searchContext(query)}.getOrElse{
+                    status="Searching the web…"
+                    val context=runCatching{withTimeout(10000L){searchContext(query)}}.getOrElse{
                         "WEB SEARCH FAILED: "+(it.localizedMessage?:"network unavailable")+". Tell the user live search could not be completed."
                     }
                     toolMessages+=Msg("user",context)
