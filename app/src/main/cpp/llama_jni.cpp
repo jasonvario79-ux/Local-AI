@@ -45,7 +45,7 @@ extern "C" JNIEXPORT jint JNICALL Java_com_example_ggufchat_LlamaBridge_nativeGe
  if(llama_tokenize(vocab,prompt.c_str(),(int)prompt.size(),toks.data(),(int)toks.size(),true,true)<0)return -2;
  if(toks.size()>1&&toks[0]==llama_vocab_bos(vocab)&&toks[1]==toks[0])toks.erase(toks.begin());g_context_used=(int)toks.size();if((int)toks.size()>=g_n_ctx-8)return -1;
  size_t keep=0;while(keep<g_cache.size()&&keep<toks.size()&&g_cache[keep]==toks[keep])keep++;if(keep>=toks.size())keep=toks.size()-1;
- llama_memory_seq_rm(llama_get_memory(g_ctx),0,(llama_pos)keep,-1);g_cache.resize(keep);
+ if(!llama_memory_seq_rm(llama_get_memory(g_ctx),0,(llama_pos)keep,-1)){LOGE("model memory cannot roll back a partial prompt; clearing cache and rebuilding prompt");llama_memory_clear(llama_get_memory(g_ctx),true);g_cache.clear();keep=0;}else{g_cache.resize(keep);}
  llama_sampler*smpl=llama_sampler_chain_init(llama_sampler_chain_default_params());
  if(temp<=0.01f)llama_sampler_chain_add(smpl,llama_sampler_init_greedy());else{llama_sampler_chain_add(smpl,llama_sampler_init_top_k(40));llama_sampler_chain_add(smpl,llama_sampler_init_top_p(0.95f,1));llama_sampler_chain_add(smpl,llama_sampler_init_temp(temp));llama_sampler_chain_add(smpl,llama_sampler_init_dist(LLAMA_DEFAULT_SEED));}
  jclass cls=env->GetObjectClass(cb);jmethodID mid=env->GetMethodID(cls,"onToken","([B)Z");std::string pending;
