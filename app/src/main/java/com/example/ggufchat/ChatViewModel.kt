@@ -1,5 +1,6 @@
 package com.example.ggufchat
 import android.app.Application
+import android.app.ActivityManager
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
@@ -224,36 +225,108 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
 
     fun refreshModels(){models=modelDir.listFiles{f->f.name.endsWith(".gguf",true)}?.map{it.name}?.sorted()?:emptyList()}
     private fun doLoad(name:String){
-        status="Loading $name…";modelName=null;contextUsed=0;contextCapacity=settings.nCtx
-        val ok=bridge.nativeLoad(File(modelDir,name).absolutePath,settings.nCtx,threads)
-        modelName=if(ok)name else null
-        refreshContextUsage()
-        status=if(ok)"" else "Could not load $name. The file may be unsupported, damaged, or too big for this phone's memory."
-        if(ok)prefs.edit().putString("last",name).apply()
+        val file=File(modelDir,name)
+        if(!file.isFile||file.length()<1024L){
+            modelName=null
+            status="Model file is missing or incomplete. Please import the GGUF again."
+            return
+        }
+        val memory=getApplication<Application>().getSystemService(ActivityManager::class.java)
+        val info=ActivityManager.MemoryInfo()
+        memory?.getMemoryInfo(info)
+        val required=file.length()+256L*1024L*1024L
+        if(info.lowMemory||info.availMem<required){
+            modelName=null
+            val available=info.availMem/(1024L*1024L)
+            val needed=required/(1024L*1024L)
+            status="Not enough free RAM to safely load this model. Available: \${available} MB; estimated minimum: \${needed} MB. Close other apps and try again."
+            return
+        }
+        val ctx=settings.nCtx.coerceIn(512,8192)
+        status="Loading $name…"
+        modelName=null
+        contextUsed=0
+        contextCapacity=ctx
+        try{
+            val ok=bridge.nativeLoad(file.absolutePath,ctx,threads)
+            modelName=if(ok)name else null
+            refreshContextUsage()
+            status=if(ok)"" else "Could not load $name. This build supports Qwen3.5; check GGUF integrity and available RAM."
+            if(ok)prefs.edit().putString("last",name).apply()
+        }catch(e:OutOfMemoryError){
+            modelName=null
+            runCatching{bridge.nativeFree()}
+            status="The phone ran out of memory while loading $name. Close background apps or use a smaller context/model."
+        }catch(e:Throwable){
+            modelName=null
+            runCatching{bridge.nativeFree()}
+            status="Model load failed: \${e.localizedMessage?:e.javaClass.simpleName}"
+        }
     }
     fun loadModel(name:String){if(busy)return;busy=true;viewModelScope.launch(Dispatchers.Default){try{doLoad(name)}finally{busy=false}}}
     fun deleteModel(name:String){if(busy)return;if(modelName==name){bridge.nativeFree();modelName=null};File(modelDir,name).delete();refreshModels()}
     fun importModel(uri:Uri){
-        if(busy)return;busy=true
+        if(busy)return
+        busy=true
         viewModelScope.launch(Dispatchers.IO){
+            val cr=getApplication<Application>().contentResolver
+            var temp:File?=null
             try{
-                val cr=getApplication<Application>().contentResolver;var name="model.gguf";var size=-1L
+                var name="model.gguf"
+                var size=-1L
                 cr.query(uri,null,null,null,null)?.use{c->if(c.moveToFirst()){
-                    val ni=c.getColumnIndex(OpenableColumns.DISPLAY_NAME);val si=c.getColumnIndex(OpenableColumns.SIZE)
-                    if(ni>=0)name=c.getString(ni);if(si>=0&&!c.isNull(si))size=c.getLong(si)
+                    val ni=c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val si=c.getColumnIndex(OpenableColumns.SIZE)
+                    if(ni>=0)name=c.getString(ni)
+                    if(si>=0&&!c.isNull(si))size=c.getLong(si)
                 }}
                 name=name.replace(Regex("[^A-Za-z0-9._-]"),"_")
-                if(!name.lowercase().endsWith(".gguf")){status="Please choose a .gguf file.";return@launch}
-                if(modelName==name){bridge.nativeFree();modelName=null}
+                if(!name.lowercase().endsWith(".gguf")){
+                    status="Please choose a .gguf file."
+                    return@launch
+                }
                 val out=File(modelDir,name)
-                cr.openInputStream(uri)!!.use{input->out.outputStream().use{o->
-                    val buf=ByteArray(1 shl 20);var done=0L;var last=-1
-                    while(true){val n=input.read(buf);if(n<0)break;o.write(buf,0,n);done+=n
-                        if(size>0){val p=(done*100/size).toInt();if(p!=last){last=p;status="Importing $name… $p%"}}
+                temp=File(modelDir,"$name.importing")
+                temp!!.delete()
+                cr.openInputStream(uri)?.use{input->
+                    temp!!.outputStream().buffered().use{o->
+                        val buf=ByteArray(1 shl 20)
+                        var done=0L
+                        var last=-1
+                        while(true){
+                            val n=input.read(buf)
+                            if(n<0)break
+                            o.write(buf,0,n)
+                            done+=n
+                            if(size>0){
+                                val p=(done*100/size).toInt()
+                                if(p!=last){last=p;status="Importing $name… $p%"}
+                            }
+                        }
+                        o.flush()
                     }
-                }}
-                refreshModels();doLoad(name)
-            }catch(e:Exception){status="Import failed: \${e.message}"}finally{busy=false}
+                }?:error("Could not open the selected model file.")
+                if(temp!!.length()<1024L)error("The selected GGUF file is incomplete.")
+                val magic=ByteArray(4)
+                temp!!.inputStream().use{if(it.read(magic)!=4)error("Could not read the GGUF header.")}
+                if(!magic.contentEquals(byteArrayOf(0x47,0x47,0x55,0x46)))error("Invalid GGUF file: header signature is not GGUF.")
+                if(modelName==name){
+                    bridge.nativeFree()
+                    modelName=null
+                }
+                if(out.exists()&&!out.delete())error("Could not replace the existing model file.")
+                if(!temp!!.renameTo(out))error("Could not finalize the imported model file.")
+                temp=null
+                refreshModels()
+                withContext(Dispatchers.Main){doLoad(name)}
+            }catch(e:OutOfMemoryError){
+                status="Import stopped: the phone ran out of memory. Free storage/RAM and try again."
+            }catch(e:Throwable){
+                status="Import failed: \${e.localizedMessage?:e.javaClass.simpleName}"
+            }finally{
+                temp?.delete()
+                busy=false
+            }
         }
     }
     private fun refreshContextUsage(){
