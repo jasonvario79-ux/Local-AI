@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -309,7 +310,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 if(temp!!.length()<1024L)error("The selected GGUF file is incomplete.")
                 val magic=ByteArray(4)
                 temp!!.inputStream().use{if(it.read(magic)!=4)error("Could not read the GGUF header.")}
-                if(!magic.contentEquals(byteArrayOf(0x47,0x47,0x55,0x46)))error("Invalid GGUF file: header signature is not GGUF.")
+                if(!magic.contentEquals(byteArrayOf(0x47.toByte(),0x47.toByte(),0x55.toByte(),0x46.toByte())))error("Invalid GGUF file: header signature is not GGUF.")
                 if(modelName==name){
                     bridge.nativeFree()
                     modelName=null
