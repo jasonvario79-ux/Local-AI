@@ -42,6 +42,8 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     var settings by mutableStateOf(Settings(prefs.getString("sys","")?: "",prefs.getFloat("temp",0.7f),prefs.getInt("max",1024),prefs.getInt("ctx",4096),prefs.getBoolean("auto_web",true),prefs.getBoolean("thinking_enabled",false),prefs.getString("thinking_level","Medium")?: "Medium"));private set
     private val webToolPattern=Regex("""\[\[GEOMIND_WEB_SEARCH]](.*?)\[\[/GEOMIND_WEB_SEARCH]]""",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL))
     private val docToolPattern=Regex("""\[\[GEOMIND_DOCUMENT:(pdf|docx|xlsx)\|([^\]]{1,100})]]\s*(.*?)\s*\[\[/GEOMIND_DOCUMENT]]""",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL))
+    // Strip protocol markers even when a model emits only an orphaned closing tag.
+    private val anyToolMarkerPattern=Regex("""\[\[/?GEOMIND_(?:WEB_SEARCH|DOCUMENT)(?::[^\]]*)?]]""",RegexOption.IGNORE_CASE)
     private val toolInstructions="""
         You are GeoMind AI, an offline-first Android assistant.
         Never request web search for greetings, small talk, simple explanations, or ordinary questions.
@@ -147,16 +149,17 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 }}catch(_:Throwable){-2}
                 refreshContextUsage()
                 val raw=output.toString().trim()
+                val cleanedRaw=cleanToolMarkers(raw)
                 if(code == -1){answer="This conversation no longer fits in the context window. Start a new chat, or raise the context size in Settings and reload the model.";break}
-                if(code == -2){answer=raw.ifBlank{"Generation failed. Try reloading the model."};break}
-                if(stopFlag){answer=raw;break}
+                if(code == -2){answer=cleanedRaw.ifBlank{"Generation failed. Try reloading the model."};break}
+                if(stopFlag){answer=cleanedRaw;break}
                 val webMatch=webToolPattern.find(raw)
                 if(webMatch!=null){
                     // Never execute a model-invented tool call for a greeting or
                     // an ordinary request. Search eligibility is decided from the
                     // user's original message, not from generated model text.
                     if(!s.autoWebSearch||!shouldSearchAutomatically(userRequest)){
-                        answer=raw.replace(webToolPattern,"").trim().ifBlank{"Hello! How can I help you?"}
+                        answer=cleanToolMarkers(raw.replace(webToolPattern,"")).ifBlank{"Hello! How can I help you?"}
                         break
                     }
                     if(toolCalls>=2){answer="I reached the web-search tool limit for this reply. Please narrow the search request.";break}
@@ -173,7 +176,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 if(documentMatch!=null){
                     val format=documentMatch.groupValues[1].lowercase()
                     val title=documentMatch.groupValues[2].trim().ifBlank{"GeoMind document"}
-                    val content=documentMatch.groupValues[3].trim()
+                    val content=cleanToolMarkers(documentMatch.groupValues[3])
                     if(content.isNotBlank()){
                         pendingDocument=PendingDocument(format=format,title=title,content=content)
                         answer="I've prepared a "+format.uppercase()+" document: "+title+". Choose a save location in the file dialog to create it on your phone."
@@ -183,9 +186,9 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 val format=requestedDocumentFormat(userRequest)
                 if(format!=null&&raw.isNotBlank()){
                     val title=suggestedDocumentTitle(userRequest)
-                    pendingDocument=PendingDocument(format=format,title=title,content=raw)
-                    answer=raw+"\n\nI've prepared a "+format.uppercase()+" file named "+title+". Choose a save location to create it on your phone."
-                }else answer=raw
+                    pendingDocument=PendingDocument(format=format,title=title,content=cleanedRaw)
+                    answer=cleanedRaw+"\n\nI've prepared a "+format.uppercase()+" file named "+title+". Choose a save location to create it on your phone."
+                }else answer=cleanedRaw
                 break
             }
             if(toolCalls>2&&answer.isBlank())answer="I reached the web-search tool limit for this reply. Please narrow the search request."
@@ -235,8 +238,11 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
 
     private fun hideCommands(value:String):String{
         val starts=listOf(value.indexOf("[[GEOMIND_WEB_SEARCH]]"),value.indexOf("[[GEOMIND_DOCUMENT:")).filter{it>=0}
-        return starts.minOrNull()?.let{value.substring(0,it).trim()}?:value
+        val visible=starts.minOrNull()?.let{value.substring(0,it)}?:value
+        return cleanToolMarkers(visible)
     }
+
+    private fun cleanToolMarkers(value:String):String=anyToolMarkerPattern.replace(value,"").trim()
 
     fun refreshModels(){models=modelDir.listFiles{f->f.name.endsWith(".gguf",true)}?.map{it.name}?.sorted()?:emptyList()}
     private fun doLoad(name:String){
