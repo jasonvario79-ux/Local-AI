@@ -84,6 +84,19 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     fun clearPendingDocument(){pendingDocument=null}
     fun delete(id:String){if(busy)return;chats=chats.filter{it.id!=id};if(curId==id)curId=null;saveChats()}
     private fun update(id:String,f:(Chat)->Chat){chats=chats.map{if(it.id==id)f(it) else it}}
+    // Compose state is only mutated on the main thread. Native token callbacks run on a worker.
+    private fun setStatusSafe(value:String){
+        if(android.os.Looper.myLooper()==android.os.Looper.getMainLooper()) status=value
+        else viewModelScope.launch(Dispatchers.Main.immediate){status=value}
+    }
+    private fun publishAssistantMessage(id:String,content:String){
+        viewModelScope.launch(Dispatchers.Main.immediate){
+            update(id){chat->chat.copy(msgs=chat.msgs.dropLast(1)+Msg("assistant",content))}
+        }
+    }
+    private fun setPendingDocumentSafe(document:PendingDocument){
+        viewModelScope.launch(Dispatchers.Main.immediate){pendingDocument=document}
+    }
     fun send(text:String){
         if(busy||text.isBlank())return
         if(modelName==null){status="Import and load a GGUF model first.";return}
@@ -147,7 +160,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             var webContextForFallback=""
             val userRequest=history.lastOrNull{it.role=="user"}?.content.orEmpty()
             if(needsAutomaticSearch){
-                status="Searching the web…"
+                setStatusSafe("Searching the web…")
                 val attempt=fetchSearchContext(userRequest)
                 val webContext=attempt.context
                 if(webContext==null){
@@ -163,20 +176,19 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 val roles=ArrayList<String>();val contents=ArrayList<ByteArray>()
                 roles+="system";contents+=systemPrompt.toByteArray(Charsets.UTF_8)
                 (history+toolMessages).forEach{roles+=it.role;contents+=it.content.toByteArray(Charsets.UTF_8)}
-                status="Preparing prompt…"
+                setStatusSafe("Preparing prompt…")
                 val output=StringBuilder()
                 val code=try{bridge.nativeGenerate(roles.toTypedArray(),contents.toTypedArray(),s.temp,s.maxTokens){bytes->
                     output.append(String(bytes,Charsets.UTF_8))
                     val partial=output.toString()
                     val thinkStart=partial.lastIndexOf("<think>",ignoreCase=true)
                     val thinkEnd=partial.lastIndexOf("</think>",ignoreCase=true)
-                    status=if(thinkStart>thinkEnd) "Thinking…" else "Generating…"
+                    setStatusSafe(if(thinkStart>thinkEnd) "Thinking…" else "Generating…")
                     val visible=hideCommands(output.toString())
-                    update(id){chat->chat.copy(msgs=chat.msgs.dropLast(1)+Msg("assistant",visible))}
-                    refreshContextUsage()
+                    publishAssistantMessage(id,visible)
                     !stopFlag
                 }}catch(_:Throwable){-2}
-                refreshContextUsage()
+                withContext(Dispatchers.Main.immediate){refreshContextUsage()}
                 val raw=output.toString().trim()
                 val cleanedRaw=cleanToolMarkers(raw)
                 if(code == -1){answer="This conversation no longer fits in the context window. Start a new chat, or raise the context size in Settings and reload the model.";break}
@@ -218,7 +230,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                     if(toolCalls>=1){answer="I couldn't complete the web search response. Please try again.";break}
                     val query=webMatch.groupValues.getOrNull(1)?.trim()?.takeIf{it.isNotBlank()}?:userRequest.trim()
                     if(query.isBlank()){answer="The model requested web search without a query. Please try again.";break}
-                    status="Searching the web…"
+                    setStatusSafe("Searching the web…")
                     val attempt=fetchSearchContext(query)
                     val context=attempt.context
                     if(context==null){
@@ -236,7 +248,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                     val title=documentMatch.groupValues[2].trim().ifBlank{"GeoMind document"}
                     val content=cleanToolMarkers(documentMatch.groupValues[3])
                     if(content.isNotBlank()){
-                        pendingDocument=PendingDocument(format=format,title=title,content=content)
+                        setPendingDocumentSafe(PendingDocument(format=format,title=title,content=content))
                         answer="I've prepared a "+format.uppercase()+" document: "+title+". Choose a save location in the file dialog to create it on your phone."
                     }else answer="The document content came back empty. Please ask me to prepare it again."
                     break
@@ -244,7 +256,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 val format=requestedDocumentFormat(userRequest)
                 if(format!=null&&raw.isNotBlank()){
                     val title=suggestedDocumentTitle(userRequest)
-                    pendingDocument=PendingDocument(format=format,title=title,content=cleanedRaw)
+                    setPendingDocumentSafe(PendingDocument(format=format,title=title,content=cleanedRaw))
                     answer=cleanedRaw+"\n\nI've prepared a "+format.uppercase()+" file named "+title+". Choose a save location to create it on your phone."
                 }else answer=cleanedRaw.ifBlank{
                     if(webSearchAlreadyProvided) "I couldn't generate an answer from the search results. Here are the results retrieved:\n\n"+webContextForFallback
@@ -255,8 +267,14 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             if(toolCalls>2&&answer.isBlank())answer="I reached the web-search tool limit for this reply. Please narrow the search request."
             if(stopFlag&&answer.isBlank())answer="Generation stopped."
             if(answer.isBlank())answer="I couldn't generate a response. Please try again. If this happens only with Web Search enabled, turn it off in Settings and retry."
-            update(id){chat->chat.copy(msgs=chat.msgs.dropLast(1)+Msg("assistant",answer))}
-            val tps=bridge.nativeSpeed();status=if(tps>0f)"%.1f tokens/sec".format(tps) else "";busy=false;saveChats()
+            val tps=runCatching{bridge.nativeSpeed()}.getOrDefault(0f)
+            // Finalize UI state and persistence on the main thread after JNI returns.
+            withContext(Dispatchers.Main.immediate){
+                update(id){chat->chat.copy(msgs=chat.msgs.dropLast(1)+Msg("assistant",answer))}
+                status=if(tps>0f) "%.1f tokens/sec".format(tps) else ""
+                busy=false
+                runCatching{saveChats()}.onFailure{status="Response generated, but chat history could not be saved: ${it.localizedMessage?:it.javaClass.simpleName}"}
+            }
         }
     }
 
