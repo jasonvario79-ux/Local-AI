@@ -182,11 +182,12 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 var lastUiPublish=0L
                 val code=try{bridge.nativeGenerate(roles.toTypedArray(),contents.toTypedArray(),s.temp,s.maxTokens){bytes->
                     output.append(String(bytes,Charsets.UTF_8))
-                    val partial=output.toString()
                     val now=android.os.SystemClock.uptimeMillis()
-                    // Limit Compose updates to roughly 12 per second; native token callbacks may fire much faster.
-                    if(now-lastUiPublish>=80L){
+                    // Avoid copying the entire response for every token. Snapshot and publish
+                    // only at a bounded interval to reduce allocation pressure on mobile RAM.
+                    if(now-lastUiPublish>=200L){
                         lastUiPublish=now
+                        val partial=output.toString()
                         val thinkStart=partial.lastIndexOf("<think>",ignoreCase=true)
                         val thinkEnd=partial.lastIndexOf("</think>",ignoreCase=true)
                         setStatusSafe(if(thinkStart>thinkEnd) "Thinking…" else "Generating…")
