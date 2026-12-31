@@ -178,14 +178,19 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 (history+toolMessages).forEach{roles+=it.role;contents+=it.content.toByteArray(Charsets.UTF_8)}
                 setStatusSafe("Preparing prompt…")
                 val output=StringBuilder()
+                var lastUiPublish=0L
                 val code=try{bridge.nativeGenerate(roles.toTypedArray(),contents.toTypedArray(),s.temp,s.maxTokens){bytes->
                     output.append(String(bytes,Charsets.UTF_8))
                     val partial=output.toString()
-                    val thinkStart=partial.lastIndexOf("<think>",ignoreCase=true)
-                    val thinkEnd=partial.lastIndexOf("</think>",ignoreCase=true)
-                    setStatusSafe(if(thinkStart>thinkEnd) "Thinking…" else "Generating…")
-                    val visible=hideCommands(output.toString())
-                    publishAssistantMessage(id,visible)
+                    val now=android.os.SystemClock.uptimeMillis()
+                    // Limit Compose updates to roughly 12 per second; native token callbacks may fire much faster.
+                    if(now-lastUiPublish>=80L){
+                        lastUiPublish=now
+                        val thinkStart=partial.lastIndexOf("<think>",ignoreCase=true)
+                        val thinkEnd=partial.lastIndexOf("</think>",ignoreCase=true)
+                        setStatusSafe(if(thinkStart>thinkEnd) "Thinking…" else "Generating…")
+                        publishAssistantMessage(id,hideCommands(partial))
+                    }
                     !stopFlag
                 }}catch(_:Throwable){-2}
                 withContext(Dispatchers.Main.immediate){refreshContextUsage()}
