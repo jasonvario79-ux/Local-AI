@@ -1,5 +1,10 @@
 package com.example.ggufchat
 import android.os.Bundle
+import android.app.ActivityManager
+import android.os.Build
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,9 +45,71 @@ class Pal(val bg: Color, val side: Color, val ink: Color, val mute: Color, val l
 val Light = Pal(Color(0xFFFAF9F5), Color(0xFFF0EEE6), Color(0xFF29261B), Color(0xFF73705F), Color(0xFFE3E0D3), Color.White, Color(0xFFEFECE1), Color(0xFFC96442))
 val Dark = Pal(Color(0xFF262624), Color(0xFF1F1E1D), Color(0xFFECEBE4), Color(0xFFA09D90), Color(0xFF3A3935), Color(0xFF30302E), Color(0xFF3A3935), Color(0xFFD97757))
 
+private object CrashLogStore {
+    private const val FILE_NAME = "last-crash.log"
+    @Synchronized fun read(context: android.content.Context): String =
+        runCatching { File(context.filesDir, FILE_NAME).takeIf { it.isFile }?.readText().orEmpty() }.getOrDefault("")
+    @Synchronized fun clear(context: android.content.Context) {
+        runCatching { File(context.filesDir, FILE_NAME).delete() }
+    }
+    @Synchronized fun record(context: android.content.Context, message: String) {
+        runCatching { File(context.filesDir, FILE_NAME).writeText(message.takeLast(24000)) }
+    }
+    fun install(context: android.content.Context) {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            val writer = StringWriter()
+            error.printStackTrace(PrintWriter(writer))
+            record(context, "JAVA/KOTLIN FATAL CRASH\\nThread: ${thread.name}\\nTime: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date())}\\n\\n${writer}")
+            previous?.uncaughtException(thread, error)
+        }
+    }
+    fun capturePreviousNativeExit(activity: ComponentActivity) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        runCatching {
+            val manager = activity.getSystemService(ActivityManager::class.java) ?: return
+            val exits = manager.getHistoricalProcessExitReasons(activity.packageName, 0, 5)
+            val crash = exits.firstOrNull {
+                it.reason == ApplicationExitInfo.REASON_CRASH_NATIVE ||
+                it.reason == ApplicationExitInfo.REASON_CRASH ||
+                it.reason == ApplicationExitInfo.REASON_ANR
+            } ?: return
+            val label = when (crash.reason) {
+                ApplicationExitInfo.REASON_CRASH_NATIVE -> "NATIVE CRASH (SIGSEGV / JNI / native runtime)"
+                ApplicationExitInfo.REASON_CRASH -> "APP CRASH"
+                ApplicationExitInfo.REASON_ANR -> "APP NOT RESPONDING (ANR)"
+                else -> "PROCESS EXIT"
+            }
+            val detail = buildString {
+                append(label).append('\\n')
+                append("Time: ").append(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(crash.timestamp))).append('\\n')
+                append("Process: ").append(crash.processName).append('\\n')
+                append("Description: ").append(crash.description ?: "No system description").append('\\n')
+                append("Importance: ").append(crash.importance).append('\\n')
+                append("Reason code: ").append(crash.reason).append('\\n')
+                if (crash.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
+                    append("\\nNative crash trace: Android recorded a native-process crash. Full tombstone may be restricted by the OS.")
+                    runCatching { crash.traceInputStream?.use { stream ->
+                        val bytes = stream.readNBytes(4096)
+                        append("\\nTrace bytes (hex): ")
+                        append(bytes.joinToString("") { "%02x".format(it) })
+                    } }
+                }
+            }
+            record(activity, detail)
+        }
+    }
+}
+
 class MainActivity : ComponentActivity() {
     private val vm: ChatViewModel by viewModels()
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); enableEdgeToEdge(); setContent { App(vm) } }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        CrashLogStore.install(applicationContext)
+        CrashLogStore.capturePreviousNativeExit(this)
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent { App(vm) }
+    }
 }
 
 @Composable
@@ -54,11 +121,13 @@ fun App(vm: ChatViewModel) {
     MaterialTheme(colorScheme=scheme) {
         val drawer=rememberDrawerState(DrawerValue.Closed); val scope=rememberCoroutineScope()
         var showModel by remember { mutableStateOf(false) }; var showSet by remember { mutableStateOf(false) }
-        var showTools by remember { mutableStateOf(false) }; var showSearch by remember { mutableStateOf(false) }
+        var showTools by remember { mutableStateOf(false) }; var showSearch by remember { mutableStateOf(false) }; var showCrashLog by remember { mutableStateOf(false) }
         var exportChat by remember { mutableStateOf<Chat?>(null) }
         var composerText by remember { mutableStateOf("") }
         var isEditing by remember { mutableStateOf(false) }
         val context = LocalContext.current
+        var crashLog by remember { mutableStateOf(CrashLogStore.read(context)) }
+        LaunchedEffect(Unit) { if (crashLog.isNotBlank()) showCrashLog = true }
         fun saveAutomaticDocument(uri: android.net.Uri?, request: PendingDocument?) {
             if (request == null) return
             if (uri == null) { vm.clearPendingDocument(); return }
@@ -123,7 +192,7 @@ fun App(vm: ChatViewModel) {
         val chat = vm.chats.firstOrNull { it.id == vm.curId }
         ModalNavigationDrawer(drawerState=drawer,drawerContent={ ModalDrawerSheet(drawerContainerColor=pal.side) { Sidebar(vm,pal,onSettings={showSet=true}) { scope.launch { drawer.close() } } } }) {
             Column(Modifier.fillMaxSize().background(pal.bg).safeDrawingPadding()) {
-                TopBar(vm,pal,{scope.launch{drawer.open()}},{showModel=true},{showTools=true})
+                TopBar(vm,pal,{scope.launch{drawer.open()}},{showModel=true},{showTools=true},{crashLog=CrashLogStore.read(context);showCrashLog=true})
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if(chat==null||chat.msgs.isEmpty()) Empty(vm,pal)
                     else Messages(chat,vm,pal,onEdit={edited->composerText=edited;isEditing=true})
@@ -153,16 +222,16 @@ fun App(vm: ChatViewModel) {
             onSearch = { showTools=false; showSearch=true },
             onClose = { showTools=false }
         )
-        if(showSearch) WebSearchDialog(pal) { showSearch=false }
+        if(showSearch) WebSearchDialog(pal) { showSearch=false }\n        if(showCrashLog) CrashLogDialog(pal,crashLog,onClear={CrashLogStore.clear(context);crashLog=""},onClose={showCrashLog=false})
     }
 }
 @Composable
-fun TopBar(vm:ChatViewModel,pal:Pal,onMenu:()->Unit,onModel:()->Unit,onTools:()->Unit) {
+fun TopBar(vm:ChatViewModel,pal:Pal,onMenu:()->Unit,onModel:()->Unit,onTools:()->Unit,onCrashLog:()->Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
         TextButton(onMenu){Text("☰",color=pal.ink,fontSize=20.sp)}
         Text(vm.modelName?:"No model — tap to import",color=pal.ink,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
             modifier=Modifier.weight(1f,fill=false).clip(RoundedCornerShape(20.dp)).background(pal.card).border(1.dp,pal.line,RoundedCornerShape(20.dp)).clickable(onClick=onModel).padding(horizontal=14.dp,vertical=6.dp))
-        Spacer(Modifier.weight(1f)); TextButton(onTools){Text("Tools",color=pal.ink)}
+        Spacer(Modifier.weight(1f)); TextButton(onCrashLog){Text("Logs",color=pal.ink)}; TextButton(onTools){Text("Tools",color=pal.ink)}
     }
 }
 @Composable
@@ -431,5 +500,39 @@ fun WebSearchDialog(pal: Pal, onClose: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onClose) { Text("Done", color = pal.acc) } }
+    )
+}
+
+
+@Composable
+fun CrashLogDialog(pal: Pal, log: String, onClear: () -> Unit, onClose: () -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = pal.bg,
+        title = { Text("Last crash log", fontFamily = FontFamily.Serif, color = pal.ink) },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+                Text(
+                    if (log.isBlank()) "No crash has been recorded yet. Java/Kotlin fatal exceptions and Android-reported native crashes will appear here after the app is reopened."
+                    else log,
+                    color = pal.ink,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
+                )
+                if (log.isNotBlank()) {
+                    Text("Stored locally on this device. The OS may restrict full native tombstone details.", color = pal.mute, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
+                }
+            }
+        },
+        confirmButton = {
+            Row {
+                TextButton(onClick = { clipboard.setText(AnnotatedString(log)) }, enabled = log.isNotBlank()) { Text("Copy", color = pal.acc) }
+                TextButton(onClick = onClear, enabled = log.isNotBlank()) { Text("Clear", color = pal.acc) }
+                TextButton(onClick = onClose) { Text("Close", color = pal.ink) }
+            }
+        }
     )
 }
