@@ -1,6 +1,7 @@
 package com.example.ggufchat
 import android.os.Bundle
 import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.os.Build
 import java.io.File
 import java.io.PrintWriter
@@ -47,56 +48,98 @@ val Dark = Pal(Color(0xFF262624), Color(0xFF1F1E1D), Color(0xFFECEBE4), Color(0x
 
 private object CrashLogStore {
     private const val FILE_NAME = "last-crash.log"
-    @Synchronized fun read(context: android.content.Context): String =
-        runCatching { File(context.filesDir, FILE_NAME).takeIf { it.isFile }?.readText().orEmpty() }.getOrDefault("")
-    @Synchronized fun clear(context: android.content.Context) {
+    private const val LAST_EXIT_FILE = "last-captured-exit.txt"
+
+    @Synchronized
+    fun read(context: android.content.Context): String =
+        runCatching {
+            File(context.filesDir, FILE_NAME)
+                .takeIf { it.isFile }
+                ?.readText(Charsets.UTF_8)
+                .orEmpty()
+        }.getOrDefault("")
+
+    @Synchronized
+    fun clear(context: android.content.Context) {
         runCatching { File(context.filesDir, FILE_NAME).delete() }
     }
-    @Synchronized fun record(context: android.content.Context, message: String) {
-        runCatching { File(context.filesDir, FILE_NAME).writeText(message.takeLast(24000)) }
-    }
-    fun install(context: android.content.Context) {
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            val writer = StringWriter()
-            error.printStackTrace(PrintWriter(writer))
-            record(context, "JAVA/KOTLIN FATAL CRASH\\nThread: ${thread.name}\\nTime: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date())}\\n\\n${writer}")
-            previous?.uncaughtException(thread, error)
+
+    @Synchronized
+    private fun record(context: android.content.Context, message: String) {
+        runCatching {
+            File(context.filesDir, FILE_NAME).writeText(message.takeLast(24000), Charsets.UTF_8)
         }
     }
-    fun capturePreviousNativeExit(activity: ComponentActivity) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        runCatching {
-            val manager = activity.getSystemService(ActivityManager::class.java) ?: return
-            val exits = manager.getHistoricalProcessExitReasons(activity.packageName, 0, 5)
-            val crash = exits.firstOrNull {
-                it.reason == ApplicationExitInfo.REASON_CRASH_NATIVE ||
-                it.reason == ApplicationExitInfo.REASON_CRASH ||
-                it.reason == ApplicationExitInfo.REASON_ANR
-            } ?: return
-            val label = when (crash.reason) {
-                ApplicationExitInfo.REASON_CRASH_NATIVE -> "NATIVE CRASH (SIGSEGV / JNI / native runtime)"
-                ApplicationExitInfo.REASON_CRASH -> "APP CRASH"
-                ApplicationExitInfo.REASON_ANR -> "APP NOT RESPONDING (ANR)"
-                else -> "PROCESS EXIT"
+
+    fun install(context: android.content.Context) {
+        val appContext = context.applicationContext
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            val trace = StringWriter()
+            error.printStackTrace(PrintWriter(trace))
+            val report = buildString {
+                appendLine("JAVA / KOTLIN FATAL CRASH")
+                appendLine("Time: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))
+                appendLine("Thread: " + thread.name)
+                appendLine()
+                append(trace.toString())
             }
-            val detail = buildString {
-                append(label).append('\\n')
-                append("Time: ").append(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(crash.timestamp))).append('\\n')
-                append("Process: ").append(crash.processName).append('\\n')
-                append("Description: ").append(crash.description ?: "No system description").append('\\n')
-                append("Importance: ").append(crash.importance).append('\\n')
-                append("Reason code: ").append(crash.reason).append('\\n')
-                if (crash.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
-                    append("\\nNative crash trace: Android recorded a native-process crash. Full tombstone may be restricted by the OS.")
-                    runCatching { crash.traceInputStream?.use { stream ->
-                        val bytes = stream.readNBytes(4096)
-                        append("\\nTrace bytes (hex): ")
-                        append(bytes.joinToString("") { "%02x".format(it) })
-                    } }
+            record(appContext, report)
+            previousHandler?.uncaughtException(thread, error)
+        }
+    }
+
+    fun capturePreviousProcessExit(context: android.content.Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+
+        runCatching {
+            val manager = context.getSystemService(ActivityManager::class.java) ?: return
+            val lastCapturedFile = File(context.filesDir, LAST_EXIT_FILE)
+            val lastCapturedTimestamp = lastCapturedFile.takeIf { it.isFile }
+                ?.readText()
+                ?.trim()
+                ?.toLongOrNull() ?: 0L
+
+            val exit = manager.getHistoricalProcessExitReasons(context.packageName, 0, 10)
+                .firstOrNull { info ->
+                    info.timestamp > lastCapturedTimestamp &&
+                        (info.reason == ApplicationExitInfo.REASON_CRASH_NATIVE ||
+                         info.reason == ApplicationExitInfo.REASON_CRASH ||
+                         info.reason == ApplicationExitInfo.REASON_ANR)
+                } ?: return
+
+            val report = buildString {
+                val label = when (exit.reason) {
+                    ApplicationExitInfo.REASON_CRASH_NATIVE -> "NATIVE CRASH"
+                    ApplicationExitInfo.REASON_CRASH -> "JAVA / APP CRASH"
+                    ApplicationExitInfo.REASON_ANR -> "APP NOT RESPONDING (ANR)"
+                    else -> "PROCESS EXIT"
+                }
+                appendLine(label)
+                appendLine("Time: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(exit.timestamp)))
+                appendLine("Process: " + exit.processName)
+                appendLine("Reason code: " + exit.reason)
+                appendLine("Description: " + (exit.description ?: "Not provided by Android"))
+                appendLine("Importance: " + exit.importance)
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
+                    appendLine()
+                    appendLine("Native crash trace:")
+                    val traceText = runCatching {
+                        exit.traceInputStream?.use { input ->
+                            val buffer = ByteArray(8192)
+                            val count = input.read(buffer)
+                            if (count > 0) String(buffer, 0, count, Charsets.UTF_8)
+                            else "Android did not provide a readable native trace."
+                        } ?: "Android did not provide a native trace."
+                    }.getOrDefault("Unable to read native crash trace.")
+                    append(traceText)
                 }
             }
-            record(activity, detail)
+
+            record(context.applicationContext, report)
+            runCatching { lastCapturedFile.writeText(exit.timestamp.toString()) }
         }
     }
 }
@@ -104,9 +147,9 @@ private object CrashLogStore {
 class MainActivity : ComponentActivity() {
     private val vm: ChatViewModel by viewModels()
     override fun onCreate(savedInstanceState: Bundle?) {
-        CrashLogStore.install(applicationContext)
-        CrashLogStore.capturePreviousNativeExit(this)
         super.onCreate(savedInstanceState)
+        CrashLogStore.install(applicationContext)
+        CrashLogStore.capturePreviousProcessExit(applicationContext)
         enableEdgeToEdge()
         setContent { App(vm) }
     }
