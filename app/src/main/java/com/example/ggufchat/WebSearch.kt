@@ -69,7 +69,7 @@ object WebSearch {
                 if (title.isBlank() || !destination.startsWith("http")) return@mapNotNull null
                 val snippet = item.selectFirst(".result__snippet")?.text()?.trim().orEmpty()
                 WebResult(title, snippet, destination)
-            }.distinctBy { it.url }.take(maxResults.coerceIn(1, 10))
+            }.distinctBy { it.url }.take(10)
 
             synchronized(cache) {
                 cache[cacheKey] = android.os.SystemClock.elapsedRealtime() to results
@@ -78,7 +78,7 @@ object WebSearch {
                     if (oldest.hasNext()) { oldest.next(); oldest.remove() } else break
                 }
             }
-            results
+            results.take(maxResults.coerceIn(1, 10))
         } catch (error: Exception) {
             if (retryOnce && attempt == 0 && error !is kotlinx.coroutines.CancellationException) {
                 attempt++
