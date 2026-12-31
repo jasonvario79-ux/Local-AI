@@ -93,6 +93,7 @@ object WebSearch {
             connection?.disconnect()
         }
         }
+        throw IOException("Search failed without a response.")
     }
 
     private fun unwrapUrl(raw: String): String {
