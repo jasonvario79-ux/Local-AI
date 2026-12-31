@@ -141,8 +141,11 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 append(baseInstructions)
                 val wantedFormat=requestedDocumentFormat(history.lastOrNull{it.role=="user"}?.content.orEmpty())
                 if(wantedFormat!=null){
-                    append("\n\nWrite only the finished document content, with no introduction or commentary.")
-                    if(wantedFormat=="xlsx")append(" Use a tab-separated table with a header row.")
+                    append("\n\nDOCUMENT CREATION MODE: The user explicitly requested a ").append(wantedFormat.uppercase()).append(" file.")
+                    append(" Produce the complete, polished document content now; do not merely explain how to create it.")
+                    append(" Start with a suitable document title, use clear section headings, complete paragraphs, and useful lists or tables where appropriate.")
+                    append(" Do not include chatty prefaces, apologies, or a statement that you cannot create files. The app will convert your response into the requested file.")
+                    if(wantedFormat=="xlsx")append(" Output a tab-separated table with a header row and data rows only.")
                 }
                 if(s.thinkingEnabled){
                     val guidance=when(s.thinkingLevel){
@@ -321,14 +324,22 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     }
 
     private fun requestedDocumentFormat(query:String):String?{
-        val q=query.lowercase()
-        val action=Regex("""\b(create|make|prepare|generate|export|save|download|write|turn|convert)\b""").containsMatchIn(q)
-        val deliverable=Regex("""\b(pdf|docx|word document|word file|xlsx|excel|spreadsheet|report|proposal|formal letter|document)\b""").containsMatchIn(q)
-        if(!action||!deliverable)return null
+        val q=query.lowercase().trim()
+        if(q.isBlank())return null
+        val mentionsPdf=Regex("""\b(pdf|\.pdf)\b""").containsMatchIn(q)
+        val mentionsDocx=Regex("""\b(docx|\.docx|word document|word file)\b""").containsMatchIn(q)
+        val mentionsXlsx=Regex("""\b(xlsx|\.xlsx|excel file|spreadsheet)\b""").containsMatchIn(q)
+        val action=Regex("""\b(create|make|prepare|generate|export|save|download|write|turn|convert|produce|build|need|want|give|send)\b""").containsMatchIn(q) ||
+            Regex("""(বানাও|তৈরি কর|করে দাও|লিখে দাও|দাও|চাই|করো|তৈরী কর|banao|toiri koro|kore dao|likhe dao|lagbe|chai|dao)""",RegexOption.IGNORE_CASE).containsMatchIn(q)
+        val fileIntent=Regex("""\b(file|document|report|as|into|format|downloadable|export)\b""").containsMatchIn(q) ||
+            Regex("""(ফাইল|ডকুমেন্ট|রিপোর্ট)""").containsMatchIn(q)
+        if(!(action&&(mentionsPdf||mentionsDocx||mentionsXlsx)) &&
+            !(fileIntent&&(mentionsPdf||mentionsDocx||mentionsXlsx))) return null
         return when{
-            Regex("""\b(xlsx|excel|spreadsheet)\b""").containsMatchIn(q)->"xlsx"
-            Regex("""\b(docx|word)\b""").containsMatchIn(q)->"docx"
-            else->"pdf"
+            mentionsXlsx->"xlsx"
+            mentionsDocx->"docx"
+            mentionsPdf->"pdf"
+            else->null
         }
     }
 
