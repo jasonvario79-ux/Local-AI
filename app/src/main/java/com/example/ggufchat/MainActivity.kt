@@ -46,100 +46,99 @@ class Pal(val bg: Color, val side: Color, val ink: Color, val mute: Color, val l
 val Light = Pal(Color(0xFFFAF9F5), Color(0xFFF0EEE6), Color(0xFF29261B), Color(0xFF73705F), Color(0xFFE3E0D3), Color.White, Color(0xFFEFECE1), Color(0xFFC96442))
 val Dark = Pal(Color(0xFF262624), Color(0xFF1F1E1D), Color(0xFFECEBE4), Color(0xFFA09D90), Color(0xFF3A3935), Color(0xFF30302E), Color(0xFF3A3935), Color(0xFFD97757))
 
-private object CrashLogStore {
+internal object CrashLogStore {
     private const val FILE_NAME = "last-crash.log"
     private const val LAST_EXIT_FILE = "last-captured-exit.txt"
+    private const val MAX_LOG_CHARS = 64000
 
-    @Synchronized
-    fun read(context: android.content.Context): String =
+    @Synchronized fun read(context: android.content.Context): String = runCatching {
+        File(context.filesDir, FILE_NAME).takeIf { it.isFile }?.readText(Charsets.UTF_8).orEmpty()
+    }.getOrDefault("")
+
+    @Synchronized fun clear(context: android.content.Context) { runCatching { File(context.filesDir, FILE_NAME).delete() } }
+
+    @Synchronized private fun append(context: android.content.Context, message: String) {
         runCatching {
-            File(context.filesDir, FILE_NAME)
-                .takeIf { it.isFile }
-                ?.readText(Charsets.UTF_8)
-                .orEmpty()
-        }.getOrDefault("")
-
-    @Synchronized
-    fun clear(context: android.content.Context) {
-        runCatching { File(context.filesDir, FILE_NAME).delete() }
-    }
-
-    @Synchronized
-    private fun record(context: android.content.Context, message: String) {
-        runCatching {
-            File(context.filesDir, FILE_NAME).writeText(message.takeLast(24000), Charsets.UTF_8)
+            val file = File(context.filesDir, FILE_NAME)
+            val old = if (file.isFile) file.readText(Charsets.UTF_8) else ""
+            file.writeText((old + "\n\n" + message).takeLast(MAX_LOG_CHARS), Charsets.UTF_8)
         }
     }
 
+    fun breadcrumb(context: android.content.Context, event: String) {
+        val runtime = Runtime.getRuntime()
+        val used = (runtime.totalMemory() - runtime.freeMemory()) / (1024L * 1024L)
+        val max = runtime.maxMemory() / (1024L * 1024L)
+        append(context, "[EVENT] " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date()) + " | " + event.take(300) + " | heap=" + used + "/" + max + "MB")
+    }
+
+    fun recordException(context: android.content.Context, tag: String, error: Throwable) {
+        val trace = java.io.StringWriter()
+        error.printStackTrace(java.io.PrintWriter(trace))
+        append(context, buildString {
+            appendLine("JAVA / KOTLIN ERROR: " + tag)
+            appendLine("Time: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))
+            appendLine("Exception: " + error.javaClass.name)
+            appendLine("Message: " + (error.localizedMessage ?: "No message"))
+            appendLine("Thread: " + Thread.currentThread().name)
+            appendLine()
+            append(trace.toString())
+        })
+    }
+
     fun install(context: android.content.Context) {
-        val appContext = context.applicationContext
-        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        val app = context.applicationContext
+        breadcrumb(app, "Crash diagnostics installed")
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            val trace = StringWriter()
-            error.printStackTrace(PrintWriter(trace))
-            val report = buildString {
+            val trace = java.io.StringWriter()
+            error.printStackTrace(java.io.PrintWriter(trace))
+            append(app, buildString {
                 appendLine("JAVA / KOTLIN FATAL CRASH")
                 appendLine("Time: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date()))
                 appendLine("Thread: " + thread.name)
+                appendLine("Exception: " + error.javaClass.name)
+                appendLine("Message: " + (error.localizedMessage ?: "No message"))
                 appendLine()
                 append(trace.toString())
-            }
-            record(appContext, report)
-            previousHandler?.uncaughtException(thread, error)
+            })
+            previous?.uncaughtException(thread, error)
         }
     }
 
     fun capturePreviousProcessExit(context: android.content.Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-
         runCatching {
             val manager = context.getSystemService(ActivityManager::class.java) ?: return
-            val lastCapturedFile = File(context.filesDir, LAST_EXIT_FILE)
-            val lastCapturedTimestamp = lastCapturedFile.takeIf { it.isFile }
-                ?.readText()
-                ?.trim()
-                ?.toLongOrNull() ?: 0L
-
-            val exit = manager.getHistoricalProcessExitReasons(context.packageName, 0, 10)
-                .firstOrNull { info ->
-                    info.timestamp > lastCapturedTimestamp &&
-                        (info.reason == ApplicationExitInfo.REASON_CRASH_NATIVE ||
-                         info.reason == ApplicationExitInfo.REASON_CRASH ||
-                         info.reason == ApplicationExitInfo.REASON_ANR)
-                } ?: return
-
+            val marker = File(context.filesDir, LAST_EXIT_FILE)
+            val last = marker.takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() ?: 0L
+            val exit = manager.getHistoricalProcessExitReasons(context.packageName, 0, 10).firstOrNull { info ->
+                info.timestamp > last && (info.reason == ApplicationExitInfo.REASON_CRASH_NATIVE || info.reason == ApplicationExitInfo.REASON_CRASH || info.reason == ApplicationExitInfo.REASON_ANR)
+            } ?: return
             val report = buildString {
-                val label = when (exit.reason) {
+                appendLine(when (exit.reason) {
                     ApplicationExitInfo.REASON_CRASH_NATIVE -> "NATIVE CRASH"
                     ApplicationExitInfo.REASON_CRASH -> "JAVA / APP CRASH"
                     ApplicationExitInfo.REASON_ANR -> "APP NOT RESPONDING (ANR)"
                     else -> "PROCESS EXIT"
-                }
-                appendLine(label)
+                })
                 appendLine("Time: " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(exit.timestamp)))
                 appendLine("Process: " + exit.processName)
                 appendLine("Reason code: " + exit.reason)
                 appendLine("Description: " + (exit.description ?: "Not provided by Android"))
+                appendLine("Status: " + exit.status)
                 appendLine("Importance: " + exit.importance)
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                    exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
+                appendLine("PSS: " + exit.pss + " bytes")
+                appendLine("RSS: " + exit.rss + " bytes")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     appendLine()
-                    appendLine("Native crash trace:")
-                    val traceText = runCatching {
-                        exit.traceInputStream?.use { input ->
-                            val buffer = ByteArray(8192)
-                            val count = input.read(buffer)
-                            if (count > 0) String(buffer, 0, count, Charsets.UTF_8)
-                            else "Android did not provide a readable native trace."
-                        } ?: "Android did not provide a native trace."
-                    }.getOrDefault("Unable to read native crash trace.")
+                    appendLine("Android-provided trace:")
+                    val traceText = runCatching { exit.traceInputStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: "Android did not provide a trace for this exit." }.getOrDefault("Unable to read Android-provided trace.")
                     append(traceText)
-                }
+                } else appendLine("Native trace requires Android 12 or newer.")
             }
-
-            record(context.applicationContext, report)
-            runCatching { lastCapturedFile.writeText(exit.timestamp.toString()) }
+            append(context.applicationContext, report)
+            runCatching { marker.writeText(exit.timestamp.toString()) }
         }
     }
 }
