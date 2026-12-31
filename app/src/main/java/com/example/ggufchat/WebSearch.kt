@@ -3,6 +3,7 @@ package com.example.ggufchat
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import org.jsoup.Jsoup
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -21,24 +22,26 @@ object WebSearch {
     private const val MAX_CACHE_ENTRIES = 24
     private const val MAX_HTML_CHARS = 1_000_000
 
-    suspend fun search(query: String): List<WebResult> = withContext(Dispatchers.IO) {
+    suspend fun search(query: String, connectTimeoutMs: Int = 4500, readTimeoutMs: Int = 7500, cacheTtlMs: Long = CACHE_TTL_MS, maxResults: Int = 5, retryOnce: Boolean = false): List<WebResult> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         require(cleanQuery.isNotEmpty()) { "Enter a search query." }
         val cacheKey = cleanQuery.lowercase()
         val now = android.os.SystemClock.elapsedRealtime()
         synchronized(cache) {
             val cached = cache[cacheKey]
-            if (cached != null && now - cached.first < CACHE_TTL_MS) return@withContext cached.second
+            if (cached != null && now - cached.first < cacheTtlMs) return@withContext cached.second.take(maxResults.coerceIn(1, 10))
             if (cached != null) cache.remove(cacheKey)
         }
 
         val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
         var connection: HttpURLConnection? = null
+        var attempt = 0
+        while (true) {
         try {
             connection = URL("https://html.duckduckgo.com/html/?q=$encoded").openConnection() as HttpURLConnection
             // Fail fast on slow mobile-network handshakes and stalled responses.
-            connection.connectTimeout = 4500
-            connection.readTimeout = 7500
+            connection.connectTimeout = connectTimeoutMs.coerceIn(1000, 15000)
+            connection.readTimeout = readTimeoutMs.coerceIn(1000, 20000)
             connection.requestMethod = "GET"
             connection.instanceFollowRedirects = true
             connection.useCaches = false
@@ -66,7 +69,7 @@ object WebSearch {
                 if (title.isBlank() || !destination.startsWith("http")) return@mapNotNull null
                 val snippet = item.selectFirst(".result__snippet")?.text()?.trim().orEmpty()
                 WebResult(title, snippet, destination)
-            }.distinctBy { it.url }.take(5)
+            }.distinctBy { it.url }.take(maxResults.coerceIn(1, 10))
 
             synchronized(cache) {
                 cache[cacheKey] = android.os.SystemClock.elapsedRealtime() to results
@@ -76,10 +79,19 @@ object WebSearch {
                 }
             }
             results
-        } catch (error: SocketTimeoutException) {
-            throw IOException("Search timed out. Try again or check your connection.", error)
+        } catch (error: Exception) {
+            if (retryOnce && attempt == 0 && error !is kotlinx.coroutines.CancellationException) {
+                attempt++
+                connection?.disconnect()
+                connection = null
+                delay(300)
+                continue
+            }
+            if (error is SocketTimeoutException) throw IOException("Search timed out. Try again or check your connection.", error)
+            throw error
         } finally {
             connection?.disconnect()
+        }
         }
     }
 
