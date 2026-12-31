@@ -24,7 +24,8 @@ data class PendingDocument(val id:String=UUID.randomUUID().toString(),val format
 private data class SearchAttempt(val context:String?=null,val error:String?=null)
 
 class ChatViewModel(app:Application):AndroidViewModel(app) {
-    private val bridge=LlamaBridge()
+    // Delay loading the JNI library until a model operation is requested.
+    private val bridge by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { LlamaBridge() }
     private val prefs=app.getSharedPreferences("gguf_chat",0)
     private val modelDir=File(app.filesDir,"models").apply{mkdirs()}
     private val chatFile=File(app.filesDir,"chats.json")
@@ -43,8 +44,13 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     var contextCapacity by mutableStateOf(prefs.getInt("ctx",4096));private set
     var contextExpanded by mutableStateOf(false);private set
     var settings by mutableStateOf(Settings(prefs.getString("sys","")?: "",prefs.getFloat("temp",0.7f),prefs.getInt("max",1024),prefs.getInt("ctx",4096),prefs.getBoolean("auto_web",true),prefs.getBoolean("thinking_enabled",false),prefs.getString("thinking_level","Medium")?: "Medium"));private set
-    private val webToolPattern=Regex("""\[\[\s*GEOMIND_WEB_SEARCH(?:\s*[|:]\s*([^\]]{1,240}))?\s*]]""",RegexOption.IGNORE_CASE)
-    private val docToolPattern=Regex("""\[\[\s*GEOMIND_DOCUMENT\s*[:|]\s*(pdf|docx|xlsx)\s*[|:]\s*([^\]]{1,100})\s*]]\s*([\s\S]*?)(?:\[\[\s*/\s*GEOMIND_DOCUMENT\s*]]|$)""",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL))
+    // Defer protocol-regex compilation until the first actual tool response.
+    private val webToolPattern by lazy(LazyThreadSafetyMode.NONE) {
+        Regex("""\[\[\s*GEOMIND_WEB_SEARCH(?:\s*[|:]\s*([^\]]{1,240}))?\s*]]""", RegexOption.IGNORE_CASE)
+    }
+    private val docToolPattern by lazy(LazyThreadSafetyMode.NONE) {
+        Regex("""\[\[\s*GEOMIND_DOCUMENT\s*[:|]\s*(pdf|docx|xlsx)\s*[|:]\s*([^\]]{1,100})\s*]]\s*([\s\S]*?)(?:\[\[\s*/\s*GEOMIND_DOCUMENT\s*]]|$)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    }
     // Strip protocol markers even when a model emits only an orphaned closing tag.
     private val anyToolMarkerPattern=Regex("""\[\[\s*/?\s*GEOMIND_(?:WEB_SEARCH|DOCUMENT)(?:\s*[:|][^\]]*)?\s*]]""",RegexOption.IGNORE_CASE)
     private val toolInstructions="""
@@ -306,7 +312,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     }
 
     private fun hideCommands(value:String):String{
-        val marker=Regex("""\[\[\s*GEOMIND_(?:WEB_SEARCH|DOCUMENT)(?:\s*[:|][^\]]*)?\s*]]""",RegexOption.IGNORE_CASE).find(value)
+        val marker=anyToolMarkerPattern.find(value)
         val visible=marker?.let{value.substring(0,it.range.first)}?:value
         return cleanToolMarkers(visible)
     }
