@@ -53,8 +53,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         Regex("""\\[\\[\\s*GEOMIND_DOCUMENT\\s*[|:]\\s*(pdf|docx|xlsx)\\s*[|:]\\s*(.*?)\\s*\\]\\]\\s*(.*?)(?:\\[\\[\\s*/\\s*GEOMIND_DOCUMENT\\s*\\]\\]|$)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     }
     // Strip protocol markers without ICU-incompatible character classes.
-    private val anyToolMarkerPattern=Regex("""\\[\\[\\s*/?\\s*GEOMIND_(?:WEB_SEARCH|DOCUMENT)(?:\\s*[:|].*?)?\\s*\\]\\]""",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL))
-    private val anyToolMarkerPattern=Regex("""\[\[\s*/?\s*GEOMIND_(?:WEB_SEARCH|DOCUMENT)(?:\s*[:|][^\]]*)?\s*\]\]""",RegexOption.IGNORE_CASE)
+    private val anyToolMarkerPattern=Regex("""\\[\\[\\s*/?\\s*GEOMIND_(?:WEB_SEARCH|DOCUMENT)(?:\\s*[|:].*?)?\\s*\\]\\]""",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL))
     private val toolInstructions="""
         You are GeoMind AI, an offline-first Android assistant.
         The app can execute tools through these exact protocols.
