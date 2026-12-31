@@ -47,13 +47,13 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     var settings by mutableStateOf(Settings(prefs.getString("sys","")?: "",prefs.getFloat("temp",0.7f),prefs.getInt("max",1024),prefs.getInt("ctx",4096),prefs.getBoolean("auto_web",true),prefs.getBoolean("thinking_enabled",false),prefs.getString("thinking_level","Medium")?: "Medium"));private set
     // Defer protocol-regex compilation until the first actual tool response.
     private val webToolPattern by lazy(LazyThreadSafetyMode.NONE) {
-        Regex("""\[\[\s*GEOMIND_WEB_SEARCH(?:\s*[|:]\s*([^\]]{1,240}))?\s*]]""", RegexOption.IGNORE_CASE)
+        Regex("""\[\[\s*GEOMIND_WEB_SEARCH(?:\s*[|:]\s*([^\]]{1,240}))?\s*\]\]""", RegexOption.IGNORE_CASE)
     }
     private val docToolPattern by lazy(LazyThreadSafetyMode.NONE) {
-        Regex("""\[\[\s*GEOMIND_DOCUMENT\s*[:|]\s*(pdf|docx|xlsx)\s*[|:]\s*([^\]]{1,100})\s*]]\s*([\s\S]*?)(?:\[\[\s*/\s*GEOMIND_DOCUMENT\s*]]|$)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        Regex("""\[\[\s*GEOMIND_DOCUMENT\s*[:|]\s*(pdf|docx|xlsx)\s*[|:]\s*([^\]]{1,100})\s*\]\]\s*([\s\S]*?)(?:\[\[\s*/\s*GEOMIND_DOCUMENT\s*\]\]|$)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     }
     // Strip protocol markers even when a model emits only an orphaned closing tag.
-    private val anyToolMarkerPattern=Regex("""\[\[\s*/?\s*GEOMIND_(?:WEB_SEARCH|DOCUMENT)(?:\s*[:|][^\]]*)?\s*]]""",RegexOption.IGNORE_CASE)
+    private val anyToolMarkerPattern=Regex("""\[\[\s*/?\s*GEOMIND_(?:WEB_SEARCH|DOCUMENT)(?:\s*[:|][^\]]*)?\s*\]\]""",RegexOption.IGNORE_CASE)
     private val toolInstructions="""
         You are GeoMind AI, an offline-first Android assistant.
         The app can execute tools through these exact protocols.
