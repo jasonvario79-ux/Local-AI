@@ -265,7 +265,8 @@ fun App(vm: ChatViewModel) {
             onSearch = { showTools=false; showSearch=true },
             onClose = { showTools=false }
         )
-        if(showSearch) WebSearchDialog(pal) { showSearch=false }\n        if(showCrashLog) CrashLogDialog(pal,crashLog,onClear={CrashLogStore.clear(context);crashLog=""},onClose={showCrashLog=false})
+        if(showSearch) WebSearchDialog(pal) { showSearch=false }
+        if(showCrashLog) CrashLogDialog(pal,crashLog,onClear={CrashLogStore.clear(context);crashLog=""},onClose={showCrashLog=false})
     }
 }
 @Composable
