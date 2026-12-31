@@ -140,7 +140,11 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             var systemPrompt=buildString{
                 if(s.system.isNotBlank())append(s.system).append("\n\n")
                 append(baseInstructions)
-                val wantedFormat=requestedDocumentFormat(history.lastOrNull{it.role=="user"}?.content.orEmpty())
+                val latestUserText=history.lastOrNull{it.role=="user"}?.content.orEmpty()
+                if(isBanglishInput(latestUserText)){
+                    append("\n\nLANGUAGE OVERRIDE: The user's message is Banglish (Bengali written using English/Latin letters). You MUST answer in natural Banglish using Latin letters, not English and not Bengali script. Do not translate the question or repeat it. Reply conversationally and directly. Examples: User: \"kemon aso?\" Assistant: \"Ami bhalo achi! Tumi kemon acho?\"; User: \"ki korcho?\" Assistant: \"Tomar sathe kotha bolchi! Tumi ki korcho?\"; User: \"weather kemon?\" Assistant: answer in Banglish. Keep Banglish spelling natural and consistent.")
+                }
+                val wantedFormat=requestedDocumentFormat(latestUserText)
                 if(wantedFormat!=null){
                     append("\n\nDOCUMENT CREATION MODE: The user explicitly requested a ").append(wantedFormat.uppercase()).append(" file.")
                     append(" Understand the user's requested language. For Banglish requests, interpret the intent semantically rather than requiring exact English keywords; create the document in the language explicitly requested, otherwise use the user's dominant language. Do not output romanized Bangla in a formal Bengali document unless asked.")
@@ -294,8 +298,9 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
 
     private suspend fun fetchSearchContext(query:String):SearchAttempt{
         return try{
-            val context=withTimeoutOrNull(9000L){searchContext(query)}
-            if(context==null) SearchAttempt(error="Web search timed out after 9 seconds. Check your connection or try again.")
+            // WebSearch allows one retry; give both attempts enough time to finish.
+            val context=withTimeoutOrNull(38000L){searchContext(query)}
+            if(context==null) SearchAttempt(error="Web search timed out after 38 seconds. Check your connection or try again.")
             else if(context.startsWith("No web search results were returned")) SearchAttempt(error="No web results were found. Try a different query.")
             else SearchAttempt(context=context)
         }catch(cancelled:CancellationException){
@@ -323,6 +328,15 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         val changing=Regex("""\b(latest|current|currently|today|tonight|yesterday|tomorrow|recent|newest|this week|this month|this year|2026|2027|news|weather|forecast|price|prices|cost|exchange rate|deadline|admission|scholarship|visa|law|regulation|policy|election|president|minister|ceo|stock|schedule|opening hours|available now|live score|result|update|version)\b""",RegexOption.IGNORE_CASE)
         val explicit=Regex("""\b(search|google|look up|browse|check online|web search|search koro|search kore|khuj|khuje|ber koro)\b|খুঁজে|খোঁজ|সার্চ""",RegexOption.IGNORE_CASE)
         return changing.containsMatchIn(query)||explicit.containsMatchIn(query)
+    }
+
+    private fun isBanglishInput(query:String):Boolean{
+        val q=query.lowercase().trim()
+        if(q.isBlank())return false
+        val banglishWords=Regex("""\b(ami|tumi|apni|amra|tomra|kemon|kemne|aso|acho|achho|achi|ase|ache|ki|kno|keno|kothay|kothai|korcho|korchi|korbo|koro|kor|hocche|hoise|hobe|valo|bhalo|bhalobashi|lagbe|chai|dao|den|naki|eta|ota|amar|tomar|apnar|bangla|banglish|bol|bolo|bolen|jano|jani|parba|parbe|parbo)\b""",RegexOption.IGNORE_CASE)
+        val latinLetters=q.count{it in 'a'..'z'}
+        val nonLatinLetters=q.count{it.isLetter()&&it !in 'a'..'z'}
+        return latinLetters>=3 && nonLatinLetters==0 && banglishWords.containsMatchIn(q)
     }
 
     private fun requestedDocumentFormat(query:String):String?{
