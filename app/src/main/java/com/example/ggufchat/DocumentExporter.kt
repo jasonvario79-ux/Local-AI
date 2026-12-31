@@ -19,77 +19,227 @@ object DocumentExporter {
         }
     }
 
+    private data class PdfBlock(val kind: String, val text: String, val cells: List<String> = emptyList())
+
+    private fun pdfBlocks(content: String): List<PdfBlock> {
+        val cleaned = content
+            .replace(Regex("""<\s*think\s*>[\s\S]*?<\s*/\s*think\s*>""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""(?im)^\s*(?:let me |i should |i will |i'll |first,? let me |now i will ).*$"""), "")
+            .replace(Regex("""(?m)^\s*\[\[/?GEOMIND_[^\]]*]]\s*$"""), "")
+            .replace(Regex("""[ \t]+"""), " ")
+            .replace(Regex("""\n{3,}"""), "\n\n")
+            .trim()
+        val lines = cleaned.lines()
+        val blocks = mutableListOf<PdfBlock>()
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i].trim()
+            if (line.isBlank()) { i++; continue }
+            if (line.startsWith("|") && line.count { it == '|' } >= 2) {
+                val table = mutableListOf<List<String>>()
+                while (i < lines.size) {
+                    val row = lines[i].trim()
+                    if (!row.startsWith("|") || row.count { it == '|' } < 2) break
+                    val cells = row.trim('|').split('|').map { it.trim() }
+                    if (!cells.all { it.matches(Regex("""[:\-\s]+""")) }) table += cells
+                    i++
+                }
+                if (table.isNotEmpty()) {
+                    val width = table.maxOf { it.size }
+                    table.forEach { row -> blocks += PdfBlock("table", "", row + List((width-row.size).coerceAtLeast(0)) { "" }) }
+                }
+                continue
+            }
+            when {
+                line.matches(Regex("""#{1,3}\s+.*""")) -> {
+                    val level = line.takeWhile { it == '#' }.length
+                    blocks += PdfBlock("h$level", line.drop(level).trim())
+                }
+                line.matches(Regex("""[-*+]\s+.*""")) -> blocks += PdfBlock("bullet", line.dropWhile { it in "-*+ " })
+                line.matches(Regex("""\d+[.)]\s+.*""")) -> {
+                    val marker = line.takeWhile { it.isDigit() || it == '.' || it == ')' }
+                    blocks += PdfBlock("number", marker + " " + line.drop(marker.length).trim())
+                }
+                line.matches(Regex("""[-=_]{3,}""")) -> blocks += PdfBlock("rule", "")
+                else -> blocks += PdfBlock("body", line)
+            }
+            i++
+        }
+        return blocks
+    }
+
+    private fun pdfPlain(value: String): String =
+        value.replace(Regex("""\[([^\]]+)]\((https?://[^)]+)\)"""), "$1 ($2)")
+            .replace(Regex("""\*\*(.*?)\*\*"""), "$1")
+            .replace(Regex("""__(.*?)__"""), "$1")
+            .replace(Regex("""\*([^*]+)\*"""), "$1")
+            .replace(Regex("""^\s{0,3}#{1,6}\s*"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+
     fun writePdf(output: OutputStream, chat: Chat) {
         val pdf = PdfDocument()
         val pageWidth = 595
         val pageHeight = 842
         val margin = 48f
+        val contentWidth = pageWidth - margin * 2
+        val ink = android.graphics.Color.rgb(42, 45, 50)
+        val muted = android.graphics.Color.rgb(112, 118, 126)
+        val accent = android.graphics.Color.rgb(42, 91, 125)
+        val lineColor = android.graphics.Color.rgb(218, 223, 228)
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.rgb(35, 35, 35)
-            textSize = 21f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = ink; textSize = 23f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
         }
         val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.rgb(100, 100, 100)
-            textSize = 10f
+            color = muted; textSize = 9f
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         }
-        val rolePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.rgb(185, 82, 54)
-            textSize = 11f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        val headingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accent; textSize = 16f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        }
+        val subHeadingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ink; textSize = 13f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
         }
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.rgb(40, 40, 40)
-            textSize = 10.5f
+            color = ink; textSize = 10.5f
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         }
+        val bulletPaint = Paint(bodyPaint).apply { color = accent; textSize = 11f }
+        val tableHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE; textSize = 9f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        }
+        val tableBodyPaint = Paint(bodyPaint).apply { textSize = 8.7f }
+        val rulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = lineColor; strokeWidth = 1f }
         var pageNumber = 1
         var page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
-        var canvas: Canvas = page.canvas
+        var canvas = page.canvas
         var y = 58f
-        val usableWidth = pageWidth - margin * 2
 
-        fun nextPage() {
+        fun footer() {
+            canvas.drawLine(margin, pageHeight - 34f, pageWidth - margin, pageHeight - 34f, rulePaint)
+            val label = "GeoMind AI  •  " + pageNumber
+            canvas.drawText(label, pageWidth - margin - metaPaint.measureText(label), pageHeight - 20f, metaPaint)
+        }
+        fun newPage() {
+            footer()
             pdf.finishPage(page)
-            pageNumber += 1
+            pageNumber++
             page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
             canvas = page.canvas
-            y = 52f
+            y = 54f
         }
-        fun drawWrapped(value: String, paint: Paint, indent: Float = 0f, gap: Float = 0f) {
-            val lineHeight = paint.textSize * 1.45f
-            val maxWidth = usableWidth - indent
-            value.replace("\r", "").split("\n").forEach { paragraph ->
-                var remaining = paragraph
-                if (remaining.isEmpty()) {
-                    y += lineHeight
-                } else {
-                    while (remaining.isNotEmpty()) {
-                        if (y + lineHeight > pageHeight - margin) nextPage()
-                        var count = paint.breakText(remaining, true, maxWidth, null).coerceAtLeast(1)
-                        if (count < remaining.length) {
-                            val space = remaining.lastIndexOf(' ', count - 1)
-                            if (space > 0) count = space
-                        }
-                        canvas.drawText(remaining.substring(0, count).trimEnd(), margin + indent, y, paint)
-                        y += lineHeight
-                        remaining = remaining.substring(count).trimStart()
-                    }
+        fun ensure(height: Float) {
+            if (y + height > pageHeight - 52f) newPage()
+        }
+        fun wrap(value: String, paint: Paint, maxWidth: Float): List<String> {
+            val text = pdfPlain(value)
+            if (text.isBlank()) return listOf("")
+            val result = mutableListOf<String>()
+            var rest = text
+            while (rest.isNotEmpty()) {
+                var count = paint.breakText(rest, true, maxWidth, null).coerceAtLeast(1)
+                if (count < rest.length) {
+                    val space = rest.lastIndexOf(' ', count - 1)
+                    if (space > 0) count = space
                 }
+                result += rest.substring(0, count).trim()
+                rest = rest.substring(count).trimStart()
             }
-            y += gap
+            return result
+        }
+        fun paragraph(value: String, paint: Paint, indent: Float = 0f, after: Float = 7f) {
+            val lineHeight = paint.textSize * 1.55f
+            val lines = wrap(value, paint, contentWidth - indent)
+            lines.forEach { text ->
+                ensure(lineHeight)
+                canvas.drawText(text, margin + indent, y, paint)
+                y += lineHeight
+            }
+            y += after
         }
 
-        canvas.drawText(chat.title.ifBlank { "Conversation" }, margin, y, titlePaint)
-        y += 27f
-        canvas.drawText("Generated by GeoMind AI", margin, y, metaPaint)
-        y += 30f
-        chat.msgs.forEach { message ->
-            if (message.role.isNotBlank()) {
-                if (y > pageHeight - 100f) nextPage()
-                drawWrapped(if (message.role.equals("user", true)) "USER" else "ASSISTANT", rolePaint, gap = 3f)
+        val title = chat.title.ifBlank { "GeoMind AI document" }
+        canvas.drawText(pdfPlain(title).take(70), margin, y, titlePaint)
+        y += 31f
+        canvas.drawText("Prepared with GeoMind AI", margin, y, metaPaint)
+        y += 14f
+        canvas.drawLine(margin, y, pageWidth - margin, y, rulePaint)
+        y += 23f
+
+        val messages = chat.msgs.filter { it.content.isNotBlank() }
+        val documentContent = if (messages.size == 1 && messages[0].role.isBlank()) {
+            messages[0].content
+        } else {
+            messages.joinToString("\n\n") { message ->
+                if (message.role.equals("user", true)) "## User\n" + message.content else message.content
             }
-            drawWrapped(message.content, bodyPaint, indent = 8f, gap = 14f)
         }
+        val blocks = pdfBlocks(documentContent)
+        var index = 0
+        while (index < blocks.size) {
+            val block = blocks[index]
+            when (block.kind) {
+                "h1" -> { y += 8f; paragraph(block.text, headingPaint, after = 8f) }
+                "h2" -> { y += 5f; paragraph(block.text, subHeadingPaint, after = 5f) }
+                "h3" -> paragraph(block.text, Paint(subHeadingPaint).apply { textSize = 11f }, after = 4f)
+                "bullet" -> {
+                    val lines = wrap(block.text, bodyPaint, contentWidth - 20f)
+                    lines.forEachIndexed { lineIndex, text ->
+                        ensure(17f)
+                        if (lineIndex == 0) canvas.drawText("•", margin + 3f, y, bulletPaint)
+                        canvas.drawText(text, margin + 17f, y, bodyPaint)
+                        y += 16f
+                    }
+                    y += 3f
+                }
+                "number" -> paragraph(block.text, bodyPaint, indent = 12f, after = 3f)
+                "rule" -> {
+                    ensure(12f); y += 3f
+                    canvas.drawLine(margin, y, pageWidth - margin, y, rulePaint)
+                    y += 12f
+                }
+                "table" -> {
+                    val tableRows = mutableListOf<List<String>>()
+                    while (index < blocks.size && blocks[index].kind == "table") {
+                        tableRows += blocks[index].cells
+                        index++
+                    }
+                    index--
+                    val columns = tableRows.maxOfOrNull { it.size } ?: 1
+                    val colWidth = contentWidth / columns
+                    tableRows.forEachIndexed { rowIndex, cells ->
+                        val cellLines = cells.map { value ->
+                            wrap(value, if (rowIndex == 0) tableHeaderPaint else tableBodyPaint, (colWidth - 12f).coerceAtLeast(24f))
+                        }
+                        val rowHeight = (cellLines.maxOfOrNull { it.size } ?: 1).coerceAtLeast(1) * 13f + 10f
+                        ensure(rowHeight)
+                        val top = y - 10f
+                        val rowBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = if (rowIndex == 0) accent else if (rowIndex % 2 == 0) android.graphics.Color.rgb(246, 248, 250) else android.graphics.Color.WHITE
+                        }
+                        canvas.drawRect(margin, top, pageWidth - margin, top + rowHeight, rowBg)
+                        cells.forEachIndexed { col, _ ->
+                            val x = margin + col * colWidth
+                            canvas.drawLine(x, top, x, top + rowHeight, rulePaint)
+                            cellLines[col].forEachIndexed { lineIndex, text ->
+                                val paint = if (rowIndex == 0) tableHeaderPaint else tableBodyPaint
+                                canvas.drawText(text, x + 6f, y + lineIndex * 13f, paint)
+                            }
+                        }
+                        canvas.drawLine(margin, top + rowHeight, pageWidth - margin, top + rowHeight, rulePaint)
+                        y += rowHeight
+                    }
+                    y += 9f
+                }
+                else -> paragraph(block.text, bodyPaint, after = 6f)
+            }
+            index++
+        }
+        footer()
         pdf.finishPage(page)
         try {
             pdf.writeTo(output)
