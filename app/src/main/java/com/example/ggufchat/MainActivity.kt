@@ -446,6 +446,12 @@ fun SettingsDialog(vm:ChatViewModel,pal:Pal,onClose:()->Unit) {
     var autoWeb by remember{mutableStateOf(vm.settings.autoWebSearch)}
     var thinkingEnabled by remember{mutableStateOf(vm.settings.thinkingEnabled)}
     var thinkingLevel by remember{mutableStateOf(vm.settings.thinkingLevel)}
+    var webConnect by remember{mutableStateOf(vm.settings.webConnectTimeoutSec.toString())}
+    var webRead by remember{mutableStateOf(vm.settings.webReadTimeoutSec.toString())}
+    var webWait by remember{mutableStateOf(vm.settings.webMaxWaitSec.toString())}
+    var webCache by remember{mutableStateOf(vm.settings.webCacheSec.toString())}
+    var webResults by remember{mutableStateOf(vm.settings.webMaxResults.toString())}
+    var webRetry by remember{mutableStateOf(vm.settings.webRetry)}
     val num=KeyboardOptions(keyboardType=KeyboardType.Number)
     AlertDialog(onDismissRequest=onClose,containerColor=pal.bg,title={Text("Settings",fontFamily=FontFamily.Serif,color=pal.ink)},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -476,9 +482,24 @@ fun SettingsDialog(vm:ChatViewModel,pal:Pal,onClose:()->Unit) {
                     Text("Search automatically for current or changing information.",color=pal.mute,fontSize=12.sp)
                 }
             }
+            Divider(color=pal.line)
+            Text("Web Search settings",color=pal.ink,fontSize=16.sp,fontWeight=FontWeight.SemiBold)
+            Text("These values apply to the next search immediately after saving.",color=pal.mute,fontSize=12.sp)
+            OutlinedTextField(webConnect,{webConnect=it},label={Text("Connection timeout (seconds)")},singleLine=true,keyboardOptions=num,modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(webRead,{webRead=it},label={Text("Response/read timeout (seconds)")},singleLine=true,keyboardOptions=num,modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(webWait,{webWait=it},label={Text("Maximum total search wait (seconds)")},singleLine=true,keyboardOptions=num,modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(webCache,{webCache=it},label={Text("Cache duration (seconds; 0 = off)")},singleLine=true,keyboardOptions=num,modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(webResults,{webResults=it},label={Text("Maximum search results (1–10)")},singleLine=true,keyboardOptions=num,modifier=Modifier.fillMaxWidth())
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Checkbox(checked=webRetry,onCheckedChange={webRetry=it})
+                Column(Modifier.weight(1f)) {
+                    Text("Retry once if search fails",color=pal.ink)
+                    Text("May improve reliability on unstable networks, but can increase waiting time.",color=pal.mute,fontSize=12.sp)
+                }
+            }
             Text("Context size applies the next time a model is loaded.",color=pal.mute,fontSize=12.sp)
         }
-    },confirmButton={TextButton({vm.saveSettings(Settings(sys,temp.toFloatOrNull()?:0.7f,maxT.toIntOrNull()?:1024,(ctx.toIntOrNull()?:4096).coerceIn(512,8192),autoWeb,thinkingEnabled,thinkingLevel));onClose()}){Text("Save",color=pal.acc)}},
+    },confirmButton={TextButton({vm.saveSettings(Settings(sys,temp.toFloatOrNull()?:0.7f,maxT.toIntOrNull()?:1024,(ctx.toIntOrNull()?:4096).coerceIn(512,8192),autoWeb,thinkingEnabled,thinkingLevel,(webConnect.toIntOrNull()?:5).coerceIn(1,15),(webRead.toIntOrNull()?:8).coerceIn(1,20),(webWait.toIntOrNull()?:13).coerceIn(5,60),(webCache.toIntOrNull()?:45).coerceIn(0,600),(webResults.toIntOrNull()?:5).coerceIn(1,10),webRetry));onClose()}){Text("Save",color=pal.acc)}},
         dismissButton={TextButton(onClose){Text("Cancel",color=pal.mute)}})
 }
 
