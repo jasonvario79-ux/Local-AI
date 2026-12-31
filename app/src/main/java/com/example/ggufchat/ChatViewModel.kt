@@ -141,8 +141,10 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 if(s.system.isNotBlank())append(s.system).append("\n\n")
                 append(baseInstructions)
                 val latestUserText=history.lastOrNull{it.role=="user"}?.content.orEmpty()
-                if(isBanglishInput(latestUserText)){
-                    append("\n\nLANGUAGE OVERRIDE: The user wrote Banglish (Bengali using Latin letters). Understand the message as Bengali and answer entirely in natural Bengali using বাংলা অক্ষর. Do NOT answer in Banglish or romanized Bengali. Example: User: \"kemon aso?\" Assistant: \"আমি ভালো আছি! তুমি কেমন আছো?\". Preserve English technical terms only when useful. Apply this to the whole answer, not just the greeting.")
+                when {
+                    isBanglishInput(latestUserText) -> append("\n\nLANGUAGE OVERRIDE: The latest user message is Banglish (Bengali written with Latin letters). Answer entirely in natural Bengali using বাংলা অক্ষর. Never add romanized Bengali, transliteration, or parenthetical pronunciation. Example: User: \"kemon aso?\" Assistant: \"আমি ভালো আছি! তুমি কেমন আছো?\".")
+                    isBengaliScriptInput(latestUserText) -> append("\n\nLANGUAGE OVERRIDE: The latest user message is Bengali. Reply entirely in natural Bengali script (বাংলা). Do not append romanized/transliterated Bengali.")
+                    isEnglishInput(latestUserText) -> append("\n\nLANGUAGE OVERRIDE: The latest user message is English. Reply only in natural English. Do not switch to Bengali, Hindi, or any other language.")
                 }
                 val wantedFormat=requestedDocumentFormat(latestUserText)
                 if(wantedFormat!=null){
@@ -331,6 +333,14 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         val changing=Regex("""\b(latest|current|currently|today|tonight|yesterday|tomorrow|recent|newest|this week|this month|this year|2026|2027|news|weather|forecast|price|prices|cost|exchange rate|deadline|admission|scholarship|visa|law|regulation|policy|election|president|minister|ceo|stock|schedule|opening hours|available now|live score|result|update|version)\b""",RegexOption.IGNORE_CASE)
         val explicit=Regex("""\b(search|google|look up|browse|check online|web search|search koro|search kore|khuj|khuje|ber koro)\b|খুঁজে|খোঁজ|সার্চ""",RegexOption.IGNORE_CASE)
         return changing.containsMatchIn(query)||explicit.containsMatchIn(query)
+    }
+
+    private fun isBengaliScriptInput(query:String):Boolean = query.any { it in '\u0980'..'\u09FF' }
+
+    private fun isEnglishInput(query:String):Boolean {
+        val q=query.trim()
+        if(q.isBlank() || isBengaliScriptInput(q) || isBanglishInput(q)) return false
+        return q.any { it in 'A'..'Z' || it in 'a'..'z' }
     }
 
     private fun isBanglishInput(query:String):Boolean{
