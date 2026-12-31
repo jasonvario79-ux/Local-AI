@@ -144,7 +144,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 when {
                     isBanglishInput(latestUserText) -> append("\n\nLANGUAGE OVERRIDE: The latest user message is Banglish (Bengali written with Latin letters). Answer entirely in natural Bengali using বাংলা অক্ষর. Never add romanized Bengali, transliteration, or parenthetical pronunciation. Example: User: \"kemon aso?\" Assistant: \"আমি ভালো আছি! তুমি কেমন আছো?\".")
                     isBengaliScriptInput(latestUserText) -> append("\n\nLANGUAGE OVERRIDE: The latest user message is Bengali. Reply entirely in natural Bengali script (বাংলা). Do not append romanized/transliterated Bengali.")
-                    isEnglishInput(latestUserText) -> append("\n\nLANGUAGE OVERRIDE: The latest user message is English. Reply only in natural English. Do not switch to Bengali, Hindi, or any other language.")
+                    isEnglishInput(latestUserText) -> append("\n\nSTRICT ENGLISH-ONLY RESPONSE RULE: The latest user message is written in English/Latin-script English, so your entire response MUST be in English. Hindi is NOT English and must never be used. Do not infer Hindi from short greetings or words such as hi, hello, hey, yes, no, ok, thanks, or please. Examples: User: hi -> Assistant: Hi! How can I help you?; User: how are you? -> Assistant: I'm doing well, thanks! How are you? Do not use Bengali, Banglish, Hindi, or any other language unless the latest user message is actually in that language.")
                 }
                 val wantedFormat=requestedDocumentFormat(latestUserText)
                 if(wantedFormat!=null){
