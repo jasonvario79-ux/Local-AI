@@ -50,7 +50,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         Regex("""\\[\\[\\s*GEOMIND_WEB_SEARCH(?:\\s*[|:]\\s*(.*?))?\\s*\\]\\]""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     }
     private val docToolPattern by lazy(LazyThreadSafetyMode.NONE) {
-        Regex("""\\[\\[\\s*GEOMIND_DOCUMENT\\s*[:|]\\s*(pdf|docx|xlsx)\\s*[|:]\\s*(.*?)\\s*\\]\\]\\s*(.*?)(?:\\[\\[\\s*/\\s*GEOMIND_DOCUMENT\\s*\\]\\]|$)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        Regex("""\\[\\[\\s*GEOMIND_DOCUMENT\\s*[|:]\\s*(pdf|docx|xlsx)\\s*[|:]\\s*(.*?)\\s*\\]\\]\\s*(.*?)(?:\\[\\[\\s*/\\s*GEOMIND_DOCUMENT\\s*\\]\\]|$)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     }
     // Strip protocol markers without ICU-incompatible character classes.
     private val anyToolMarkerPattern=Regex("""\\[\\[\\s*/?\\s*GEOMIND_(?:WEB_SEARCH|DOCUMENT)(?:\\s*[:|].*?)?\\s*\\]\\]""",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL))
