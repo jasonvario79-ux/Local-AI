@@ -299,8 +299,8 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     private suspend fun fetchSearchContext(query:String):SearchAttempt{
         return try{
             // WebSearch allows one retry; give both attempts enough time to finish.
-            val context=withTimeoutOrNull(38000L){searchContext(query)}
-            if(context==null) SearchAttempt(error="Web search timed out after 38 seconds. Check your connection or try again.")
+            val context=withTimeoutOrNull(48000L){searchContext(query)}
+            if(context==null) SearchAttempt(error="Web search timed out after 48 seconds. Check your connection or try again.")
             else if(context.startsWith("No web search results were returned")) SearchAttempt(error="No web results were found. Try a different query.")
             else SearchAttempt(context=context)
         }catch(cancelled:CancellationException){
