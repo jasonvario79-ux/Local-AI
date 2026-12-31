@@ -3,7 +3,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:allowBackup="false"
-        android:label="GeoMind AI"
+        android:label="PocketGenie"
+        android:icon="@drawable/pocketgenie_icon"
+        android:roundIcon="@drawable/pocketgenie_icon"
         android:largeHeap="true"
         android:theme="@style/Theme.App">
         <activity

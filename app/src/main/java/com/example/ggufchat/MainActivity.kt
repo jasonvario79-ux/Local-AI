@@ -201,7 +201,7 @@ fun App(vm: ChatViewModel) {
         }
         LaunchedEffect(vm.pendingDocument?.id) {
             val request = vm.pendingDocument ?: return@LaunchedEffect
-            val safeTitle = request.title.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "GeoMind_document" }
+            val safeTitle = request.title.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "PocketGenie_document" }
             when (request.format.lowercase()) {
                 "pdf" -> automaticPdfPicker.launch("$safeTitle.pdf")
                 "docx" -> automaticDocxPicker.launch("$safeTitle.docx")
@@ -280,7 +280,7 @@ fun TopBar(vm:ChatViewModel,pal:Pal,onMenu:()->Unit,onModel:()->Unit,onTools:()-
 @Composable
 fun Sidebar(vm:ChatViewModel,pal:Pal,onSettings:()->Unit,close:()->Unit) {
     Column(Modifier.fillMaxHeight().padding(12.dp)) {
-        Text("GeoMind AI",fontFamily=FontFamily.Serif,fontSize=22.sp,color=pal.ink,modifier=Modifier.padding(8.dp))
+        Text("PocketGenie",fontFamily=FontFamily.Serif,fontSize=22.sp,color=pal.ink,modifier=Modifier.padding(8.dp))
         Button(onClick={vm.newChat();close()},modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=pal.acc,contentColor=Color.White)){Text("+ New chat")}
         Spacer(Modifier.height(12.dp))
         LazyColumn(Modifier.weight(1f)) {

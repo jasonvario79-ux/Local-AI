@@ -54,8 +54,9 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     }
     private val anyToolMarkerPattern=Regex("""\[\[\s*/?\s*GEOMIND_(?:WEB_SEARCH|DOCUMENT)(?:\s*[|:].*?)?\s*\]\]""",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL))
     private val baseInstructions="""
-        You are GeoMind AI, a helpful assistant.
-        Reply naturally to what the user says, in the user's language.
+        You are PocketGenie, a helpful local AI assistant.
+        Understand English, Bengali (বাংলা), and Banglish (Bangla written with Latin letters, often mixed with English).
+        Reply in the same language and script style the user uses: Banglish input gets natural Banglish, Bengali-script input gets Bengali, and English input gets English, unless the user requests another language.
         Keep answers short unless the user asks for detail.
     """.trimIndent()
     init {
@@ -142,7 +143,8 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 val wantedFormat=requestedDocumentFormat(history.lastOrNull{it.role=="user"}?.content.orEmpty())
                 if(wantedFormat!=null){
                     append("\n\nDOCUMENT CREATION MODE: The user explicitly requested a ").append(wantedFormat.uppercase()).append(" file.")
-                    append(" Produce the complete, polished document content now; do not merely explain how to create it.")
+                    append(" Understand the user's requested language. For Banglish requests, interpret the intent semantically rather than requiring exact English keywords; create the document in the language explicitly requested, otherwise use the user's dominant language. Do not output romanized Bangla in a formal Bengali document unless asked.")
+                    append(" Produce the complete, polished, ready-to-export document content now; do not merely explain how to create it.")
                     append(" Start with a suitable document title, use clear section headings, complete paragraphs, and useful lists or tables where appropriate.")
                     append(" Do not include chatty prefaces, apologies, or a statement that you cannot create files. The app will convert your response into the requested file.")
                     if(wantedFormat=="xlsx")append(" Output a tab-separated table with a header row and data rows only.")
@@ -324,29 +326,30 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     }
 
     private fun requestedDocumentFormat(query:String):String?{
-        val q=query.lowercase().trim()
+        val q=query.lowercase().trim().replace(Regex("""[!?.,;:]+""")," ")
         if(q.isBlank())return null
-        val mentionsPdf=Regex("""\b(pdf|\.pdf)\b""").containsMatchIn(q)
-        val mentionsDocx=Regex("""\b(docx|\.docx|word document|word file)\b""").containsMatchIn(q)
-        val mentionsXlsx=Regex("""\b(xlsx|\.xlsx|excel file|spreadsheet)\b""").containsMatchIn(q)
-        val action=Regex("""\b(create|make|prepare|generate|export|save|download|write|turn|convert|produce|build|need|want|give|send)\b""").containsMatchIn(q) ||
-            Regex("""(বানাও|তৈরি কর|করে দাও|লিখে দাও|দাও|চাই|করো|তৈরী কর|banao|toiri koro|kore dao|likhe dao|lagbe|chai|dao)""",RegexOption.IGNORE_CASE).containsMatchIn(q)
-        val fileIntent=Regex("""\b(file|document|report|as|into|format|downloadable|export)\b""").containsMatchIn(q) ||
-            Regex("""(ফাইল|ডকুমেন্ট|রিপোর্ট)""").containsMatchIn(q)
-        if(!(action&&(mentionsPdf||mentionsDocx||mentionsXlsx)) &&
-            !(fileIntent&&(mentionsPdf||mentionsDocx||mentionsXlsx))) return null
+        val mentionsPdf=Regex("""\b(pdf|\.pdf|portable document format)\b""").containsMatchIn(q) || q.contains("পিডিএফ")
+        val mentionsDocx=Regex("""\b(docx|\.docx|word document|word file|ms word)\b""").containsMatchIn(q) || Regex("""(ওয়ার্ড|ওয়ার্ড)""").containsMatchIn(q)
+        val mentionsXlsx=Regex("""\b(xlsx|\.xlsx|excel file|spreadsheet|excel sheet)\b""").containsMatchIn(q) || q.contains("এক্সেল")
+        val action=Regex("""\b(create|make|prepare|generate|export|save|download|write|turn|convert|produce|build|need|want|give|send|create me|draft)\b""").containsMatchIn(q) ||
+            Regex("""(বানাও|বানিয়ে দাও|বানিয়ে দাও|তৈরি কর|তৈরি করে দাও|করে দাও|লিখে দাও|দাও|চাই|লাগবে|করো|তৈরী কর)""").containsMatchIn(q) ||
+            Regex("""\b(banao|banai|baniye dao|baniye deo|toiri koro|toiri kore dao|kore dao|likhe dao|likhe deo|lagbe|dorkar|chai|dao|koro|korbe|kore dao|make kore dao|file kore dao|download korte chai)\b""").containsMatchIn(q)
+        val deliverable=Regex("""\b(report|document|file|assignment|project|proposal|letter|application|cv|resume|notes|worksheet|table|sheet|spreadsheet|invoice|routine|plan)\b""").containsMatchIn(q) ||
+            Regex("""(রিপোর্ট|ডকুমেন্ট|ফাইল|অ্যাসাইনমেন্ট|প্রজেক্ট|প্রস্তাবনা|আবেদনপত্র|চিঠি|নোট|তালিকা|শিট)""").containsMatchIn(q)
+        val explicitFormat=mentionsPdf||mentionsDocx||mentionsXlsx
+        if(!action || (!explicitFormat && !deliverable)) return null
         return when{
             mentionsXlsx->"xlsx"
             mentionsDocx->"docx"
             mentionsPdf->"pdf"
-            else->null
+            else->"pdf"
         }
     }
 
     private fun suggestedDocumentTitle(query:String):String{
         val title=query.replace(Regex("""(?i)\b(create|make|prepare|generate|export|save|download|write|a|an|the|as|in|to|pdf|docx|xlsx|word|excel|spreadsheet|document)\b""")," ")
             .replace(Regex("""[^A-Za-z0-9 ]""")," ").trim().replace(Regex("""\s+""")," ").take(48)
-        return title.ifBlank{"GeoMind document"}
+        return title.ifBlank{"PocketGenie document"}
     }
 
     private fun hideCommands(value:String):String{
