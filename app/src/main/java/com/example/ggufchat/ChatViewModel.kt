@@ -100,6 +100,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     }
     fun send(text:String){
         if(busy||text.isBlank())return
+        CrashLogStore.breadcrumb(getApplication(), "User submitted prompt; chars=" + text.length)
         if(modelName==null){status="Import and load a GGUF model first.";return}
         status="";var id=curId
         if(id==null){id=UUID.randomUUID().toString();chats=chats+Chat(id,text.take(40),emptyList());curId=id}
@@ -134,6 +135,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     }
     fun stop(){stopFlag=true}
     private fun generate(id:String){
+        CrashLogStore.breadcrumb(getApplication(), "Generation started; model=" + (modelName ?: "none"))
         val history=chats.first{it.id==id}.msgs
         val s=settings
         val needsAutomaticSearch=s.autoWebSearch&&shouldSearchAutomatically(history.lastOrNull{it.role=="user"}?.content.orEmpty())
@@ -180,6 +182,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 setStatusSafe("Preparing prompt…")
                 val output=StringBuilder()
                 var lastUiPublish=0L
+                CrashLogStore.breadcrumb(getApplication(), "JNI generation entering; messages=" + roles.size + "; promptBytes=" + contents.sumOf { it.size })
                 val code=try{bridge.nativeGenerate(roles.toTypedArray(),contents.toTypedArray(),s.temp,s.maxTokens){bytes->
                     output.append(String(bytes,Charsets.UTF_8))
                     val now=android.os.SystemClock.uptimeMillis()
@@ -194,7 +197,8 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                         publishAssistantMessage(id,hideCommands(partial))
                     }
                     !stopFlag
-                }}catch(_:Throwable){-2}
+                }}catch(error:Throwable){CrashLogStore.recordException(getApplication(), "nativeGenerate threw", error);-2}
+                CrashLogStore.breadcrumb(getApplication(), "JNI generation returned code=" + code + "; outputChars=" + output.length)
                 withContext(Dispatchers.Main.immediate){refreshContextUsage()}
                 val raw=output.toString().trim()
                 val cleanedRaw=cleanToolMarkers(raw)
@@ -276,6 +280,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             if(answer.isBlank())answer="I couldn't generate a response. Please try again. If this happens only with Web Search enabled, turn it off in Settings and retry."
             val tps=runCatching{bridge.nativeSpeed()}.getOrDefault(0f)
             // Finalize UI state and persistence on the main thread after JNI returns.
+            CrashLogStore.breadcrumb(getApplication(), "Generation finalized; answerChars=" + answer.length + "; toolCalls=" + toolCalls)
             withContext(Dispatchers.Main.immediate){
                 update(id){chat->chat.copy(msgs=chat.msgs.dropLast(1)+Msg("assistant",answer))}
                 status=if(tps>0f) "%.1f tokens/sec".format(tps) else ""
