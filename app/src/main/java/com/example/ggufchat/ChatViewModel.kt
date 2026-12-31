@@ -56,7 +56,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     private val baseInstructions="""
         You are PocketGenie, a helpful local AI assistant.
         Understand English, Bengali (বাংলা), and Banglish (Bangla written with Latin letters, often mixed with English).
-        Reply in the same language and script style the user uses: Banglish input gets natural Banglish, Bengali-script input gets Bengali, and English input gets English, unless the user requests another language.
+        Reply in the language the user uses, but always write Bengali-language replies in Bengali script (বাংলা), even when the user types Banglish using Latin letters. Never romanize Bengali unless explicitly requested. English input gets English.
         Keep answers short unless the user asks for detail.
     """.trimIndent()
     init {
@@ -142,7 +142,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 append(baseInstructions)
                 val latestUserText=history.lastOrNull{it.role=="user"}?.content.orEmpty()
                 if(isBanglishInput(latestUserText)){
-                    append("\n\nLANGUAGE OVERRIDE: The user's message is Banglish (Bengali written using English/Latin letters). You MUST answer in natural Banglish using Latin letters, not English and not Bengali script. Do not translate the question or repeat it. Reply conversationally and directly. Examples: User: \"kemon aso?\" Assistant: \"Ami bhalo achi! Tumi kemon acho?\"; User: \"ki korcho?\" Assistant: \"Tomar sathe kotha bolchi! Tumi ki korcho?\"; User: \"weather kemon?\" Assistant: answer in Banglish. Keep Banglish spelling natural and consistent.")
+                    append("\n\nLANGUAGE OVERRIDE: The user wrote Banglish (Bengali using Latin letters). Understand the message as Bengali and answer entirely in natural Bengali using বাংলা অক্ষর. Do NOT answer in Banglish or romanized Bengali. Example: User: \"kemon aso?\" Assistant: \"আমি ভালো আছি! তুমি কেমন আছো?\". Preserve English technical terms only when useful. Apply this to the whole answer, not just the greeting.")
                 }
                 val wantedFormat=requestedDocumentFormat(latestUserText)
                 if(wantedFormat!=null){
@@ -153,7 +153,9 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                     append(" Do not include chatty prefaces, apologies, or a statement that you cannot create files. The app will convert your response into the requested file.")
                     if(wantedFormat=="xlsx")append(" Output a tab-separated table with a header row and data rows only.")
                 }
-                if(s.thinkingEnabled){
+                if(!s.thinkingEnabled){
+                    append("\n\nFAST RESPONSE MODE: Thinking mode is OFF. Answer immediately and directly. Do not produce, narrate, or expose a reasoning trace; do not use <think> tags. Give only the concise final answer. Do not deliberate at length.")
+                } else {
                     val guidance=when(s.thinkingLevel){
                         "Low"->"Use a brief reasoning check: identify the task, verify the key assumption, then answer directly."
                         "High"->"Use a thorough reasoning pass. Decompose multi-step tasks, check assumptions and calculations, compare relevant alternatives, and verify consistency before answering. Keep private working private; present the conclusion and concise supporting rationale, not hidden chain-of-thought."
@@ -199,7 +201,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                         val partial=output.toString()
                         val thinkStart=partial.lastIndexOf("<think>",ignoreCase=true)
                         val thinkEnd=partial.lastIndexOf("</think>",ignoreCase=true)
-                        setStatusSafe(if(thinkStart>thinkEnd) "Thinking…" else "Generating…")
+                        setStatusSafe(if(s.thinkingEnabled && thinkStart>thinkEnd) "Thinking…" else "Generating…")
                         publishAssistantMessage(id,hideCommands(partial))
                     }
                     !stopFlag
@@ -372,7 +374,11 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         return cleanToolMarkers(visible)
     }
 
-    private fun cleanToolMarkers(value:String):String=anyToolMarkerPattern.replace(Regex("""<\s*think\s*>.*?<\s*/\s*think\s*>""",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL)).replace(value,""),"").replace(Regex("""</?\s*think\s*>""",RegexOption.IGNORE_CASE),"").trim()
+    private fun cleanToolMarkers(value:String):String{
+        val withoutClosedThinking=Regex("""<\s*think\s*>.*?<\s*/\s*think\s*>""",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL)).replace(value,"")
+        val withoutOpenThinking=Regex("""<\s*think\s*>.*$""",setOf(RegexOption.IGNORE_CASE,RegexOption.DOT_MATCHES_ALL)).replace(withoutClosedThinking,"")
+        return anyToolMarkerPattern.replace(withoutOpenThinking,"").replace(Regex("""</?\s*think\s*>""",RegexOption.IGNORE_CASE),"").trim()
+    }
 
     fun refreshModels(){models=modelDir.listFiles{f->f.name.endsWith(".gguf",true)}?.map{it.name}?.sorted()?:emptyList()}
     private fun doLoad(name:String){
