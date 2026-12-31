@@ -78,7 +78,7 @@ object WebSearch {
                     if (oldest.hasNext()) { oldest.next(); oldest.remove() } else break
                 }
             }
-            results.take(maxResults.coerceIn(1, 10))
+            return@withContext results.take(maxResults.coerceIn(1, 10))
         } catch (error: Exception) {
             if (retryOnce && attempt == 0 && error !is kotlinx.coroutines.CancellationException) {
                 attempt++
