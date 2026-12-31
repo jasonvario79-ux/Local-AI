@@ -2,7 +2,6 @@ package com.example.ggufchat
 
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
 import java.io.IOException
@@ -16,49 +15,72 @@ import java.nio.charset.StandardCharsets
 data class WebResult(val title: String, val snippet: String, val url: String)
 
 object WebSearch {
+    // Short-lived in-memory cache prevents repeated identical searches from waiting on the network.
+    private val cache = LinkedHashMap<String, Pair<Long, List<WebResult>>>(16, 0.75f, true)
+    private const val CACHE_TTL_MS = 45_000L
+    private const val MAX_CACHE_ENTRIES = 24
+    private const val MAX_HTML_CHARS = 1_000_000
+
     suspend fun search(query: String): List<WebResult> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         require(cleanQuery.isNotEmpty()) { "Enter a search query." }
-        val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
-        var lastError: IOException? = null
-
-        // Retry one transient failure; mobile networks often have variable latency.
-        for (attempt in 0..1) {
-            var connection: HttpURLConnection? = null
-            try {
-                connection = (URL("https://html.duckduckgo.com/html/?q=$encoded").openConnection() as HttpURLConnection)
-                connection.connectTimeout = 8000
-                connection.readTimeout = 14000
-                connection.requestMethod = "GET"
-                connection.instanceFollowRedirects = true
-                connection.useCaches = false
-                connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
-                connection.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                connection.setRequestProperty("Accept-Language", "en-US,en;q=0.9,bn;q=0.8")
-
-                val responseCode = connection.responseCode
-                if (responseCode !in 200..299) throw IOException("Search service returned HTTP $responseCode.")
-                val html = connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
-                val document = Jsoup.parse(html)
-                return@withContext document.select(".result").mapNotNull { item ->
-                    val anchor = item.selectFirst("a.result__a") ?: return@mapNotNull null
-                    val title = anchor.text().trim()
-                    val destination = unwrapUrl(anchor.attr("href"))
-                    if (title.isBlank() || !destination.startsWith("http")) return@mapNotNull null
-                    val snippet = item.selectFirst(".result__snippet")?.text()?.trim().orEmpty()
-                    WebResult(title, snippet, destination)
-                }.distinctBy { it.url }.take(8)
-            } catch (error: SocketTimeoutException) {
-                lastError = error
-                if (attempt == 0) delay(800)
-            } catch (error: IOException) {
-                lastError = error
-                if (attempt == 0) delay(800)
-            } finally {
-                connection?.disconnect()
-            }
+        val cacheKey = cleanQuery.lowercase()
+        val now = android.os.SystemClock.elapsedRealtime()
+        synchronized(cache) {
+            val cached = cache[cacheKey]
+            if (cached != null && now - cached.first < CACHE_TTL_MS) return@withContext cached.second
+            if (cached != null) cache.remove(cacheKey)
         }
-        throw IOException("Search request timed out or the search service is unavailable.", lastError)
+
+        val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
+        var connection: HttpURLConnection? = null
+        try {
+            connection = URL("https://html.duckduckgo.com/html/?q=$encoded").openConnection() as HttpURLConnection
+            // Fail fast on slow mobile-network handshakes and stalled responses.
+            connection.connectTimeout = 4500
+            connection.readTimeout = 7500
+            connection.requestMethod = "GET"
+            connection.instanceFollowRedirects = true
+            connection.useCaches = false
+            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+            connection.setRequestProperty("Accept", "text/html,application/xhtml+xml")
+            connection.setRequestProperty("Accept-Language", "en-US,en;q=0.9,bn;q=0.8")
+
+            val responseCode = connection.responseCode
+            if (responseCode !in 200..299) throw IOException("Search service returned HTTP $responseCode.")
+            val html = connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use { reader ->
+                buildString {
+                    val buffer = CharArray(8192)
+                    while (length < MAX_HTML_CHARS) {
+                        val count = reader.read(buffer, 0, minOf(buffer.size, MAX_HTML_CHARS - length))
+                        if (count < 0) break
+                        append(buffer, 0, count)
+                    }
+                }
+            }
+            val document = Jsoup.parse(html)
+            val results = document.select(".result").mapNotNull { item ->
+                val anchor = item.selectFirst("a.result__a") ?: return@mapNotNull null
+                val title = anchor.text().trim()
+                val destination = unwrapUrl(anchor.attr("href"))
+                if (title.isBlank() || !destination.startsWith("http")) return@mapNotNull null
+                val snippet = item.selectFirst(".result__snippet")?.text()?.trim().orEmpty()
+                WebResult(title, snippet, destination)
+            }.distinctBy { it.url }.take(5)
+
+            synchronized(cache) {
+                cache[cacheKey] = android.os.SystemClock.elapsedRealtime() to results
+                while (cache.size > MAX_CACHE_ENTRIES) {
+                    val oldest = cache.entries.iterator()
+                    if (oldest.hasNext()) { oldest.next(); oldest.remove() } else break
+                }
+            }
+            results
+        } catch (error: SocketTimeoutException) {
+            throw IOException("Search timed out. Try again or check your connection.", error)
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     private fun unwrapUrl(raw: String): String {
