@@ -323,6 +323,10 @@ fun Bubble(chat:Chat,m:Msg,messageIndex:Int,isLast:Boolean,vm:ChatViewModel,pal:
         Text(m.content,color=pal.ink,fontSize=16.sp,modifier=Modifier.clip(RoundedCornerShape(16.dp)).background(pal.user).padding(horizontal=14.dp,vertical=9.dp))
     } else Column(Modifier.fillMaxWidth().padding(vertical=8.dp)) {
         if(m.content.isEmpty()) Text("●",color=pal.acc) else Markdown(m.content,pal)
+        if(m.content.isNotEmpty() && m.responseTimeMs!=null) {
+            val seconds=m.responseTimeMs/1000.0
+            Text("Response time: "+(if(seconds<60) String.format(java.util.Locale.US,"%.2f s",seconds) else String.format(java.util.Locale.US,"%.1f min",seconds/60.0)),color=pal.mute,fontSize=11.sp,modifier=Modifier.padding(start=4.dp,top=4.dp))
+        }
         if(m.content.isNotEmpty()&&!(vm.busy&&isLast)) Row(verticalAlignment=Alignment.CenterVertically) {
             IconButton(onClick={
                 val edited=vm.beginEditForAssistant(messageIndex)
@@ -372,11 +376,41 @@ fun Composer(
     onCancelEdit:()->Unit,
     onSend:()->Unit
 ) {
+    var showThinkingLevels by remember{mutableStateOf(false)}
     val shape=RoundedCornerShape(22.dp)
     Column(Modifier.padding(12.dp).fillMaxWidth()) {
         if(isEditing) Row(Modifier.fillMaxWidth().padding(start=8.dp,bottom=5.dp),verticalAlignment=Alignment.CenterVertically) {
             Text("Editing message",color=pal.mute,fontSize=12.sp,modifier=Modifier.weight(1f))
             TextButton(onCancelEdit){Text("Cancel",color=pal.acc,fontSize=12.sp)}
+        }
+        Row(Modifier.fillMaxWidth().padding(start=4.dp,bottom=7.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+            Row(Modifier.clip(RoundedCornerShape(18.dp)).background(if(vm.settings.thinkingEnabled)pal.user else pal.card).border(1.dp,if(vm.settings.thinkingEnabled)pal.acc else pal.line,RoundedCornerShape(18.dp)).clickable{
+                val enabled=!vm.settings.thinkingEnabled
+                vm.saveSettings(vm.settings.copy(thinkingEnabled=enabled))
+                showThinkingLevels=enabled
+            }.padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                Text("🧠",fontSize=15.sp)
+                Text(if(vm.settings.thinkingEnabled) "On" else "Off",color=pal.ink,fontSize=12.sp,modifier=Modifier.padding(start=5.dp))
+                Text("⌄",color=pal.mute,fontSize=12.sp,modifier=Modifier.padding(start=3.dp))
+            }
+            Row(Modifier.clip(RoundedCornerShape(18.dp)).background(if(vm.settings.autoWebSearch)pal.user else pal.card).border(1.dp,if(vm.settings.autoWebSearch)pal.acc else pal.line,RoundedCornerShape(18.dp)).clickable{
+                vm.saveSettings(vm.settings.copy(autoWebSearch=!vm.settings.autoWebSearch))
+            }.padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                Text("🌐",fontSize=15.sp)
+                Text(if(vm.settings.autoWebSearch) "On" else "Off",color=pal.ink,fontSize=12.sp,modifier=Modifier.padding(start=5.dp))
+            }
+            if(vm.settings.thinkingEnabled) Text("Level: "+vm.settings.thinkingLevel,color=pal.mute,fontSize=11.sp)
+        }
+        if(showThinkingLevels) {
+            Row(Modifier.fillMaxWidth().padding(start=4.dp,bottom=7.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                listOf("Low","Medium","High").forEach { level ->
+                    FilterChip(selected=vm.settings.thinkingLevel==level,onClick={
+                        vm.saveSettings(vm.settings.copy(thinkingLevel=level))
+                        showThinkingLevels=false
+                    },label={Text(level,fontSize=12.sp)})
+                }
+                TextButton(onClick={showThinkingLevels=false}){Text("Done",color=pal.mute,fontSize=12.sp)}
+            }
         }
         Row(Modifier.fillMaxWidth().clip(shape).background(pal.card).border(1.dp,pal.line,shape).padding(start=16.dp,end=8.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.Bottom) {
             Box(Modifier.weight(1f).padding(vertical=8.dp)) {

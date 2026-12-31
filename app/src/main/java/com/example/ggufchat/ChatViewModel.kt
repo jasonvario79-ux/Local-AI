@@ -18,7 +18,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
-data class Msg(val role:String,val content:String)
+data class Msg(val role:String,val content:String,val responseTimeMs:Long?=null)
 data class Chat(val id:String,val title:String,val msgs:List<Msg>)
 data class Settings(val system:String="",val temp:Float=0.7f,val maxTokens:Int=1024,val nCtx:Int=4096,val autoWebSearch:Boolean=true,val thinkingEnabled:Boolean=false,val thinkingLevel:String="Medium")
 data class PendingDocument(val id:String=UUID.randomUUID().toString(),val format:String,val title:String,val content:String)
@@ -125,6 +125,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     }
     fun stop(){stopFlag=true}
     private fun generate(id:String){
+        val responseStartedAt=android.os.SystemClock.elapsedRealtime()
         CrashLogStore.breadcrumb(getApplication(), "Generation started; model=" + (modelName ?: "none"))
         val history=chats.first{it.id==id}.msgs
         val s=settings
@@ -278,7 +279,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             // Finalize UI state and persistence on the main thread after JNI returns.
             CrashLogStore.breadcrumb(getApplication(), "Generation finalized; answerChars=" + answer.length + "; toolCalls=" + toolCalls)
             withContext(Dispatchers.Main.immediate){
-                update(id){chat->chat.copy(msgs=chat.msgs.dropLast(1)+Msg("assistant",answer))}
+                update(id){chat->chat.copy(msgs=chat.msgs.dropLast(1)+Msg("assistant",answer,android.os.SystemClock.elapsedRealtime()-responseStartedAt))}
                 status=if(tps>0f) "%.1f tokens/sec".format(tps) else ""
                 busy=false
                 runCatching{saveChats()}.onFailure{status="Response generated, but chat history could not be saved: ${it.localizedMessage?:it.javaClass.simpleName}"}
@@ -472,14 +473,14 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     }
     private fun saveChats(){
         val arr=JSONArray()
-        chats.forEach{c->val ms=JSONArray();c.msgs.forEach{m->ms.put(JSONObject().put("r",m.role).put("c",m.content))}
+        chats.forEach{c->val ms=JSONArray();c.msgs.forEach{m->ms.put(JSONObject().put("r",m.role).put("c",m.content).put("t",m.responseTimeMs))}
             arr.put(JSONObject().put("id",c.id).put("title",c.title).put("msgs",ms))}
         chatFile.writeText(arr.toString())
     }
     private fun loadChats(){
         try{if(!chatFile.exists())return;val arr=JSONArray(chatFile.readText())
             chats=(0 until arr.length()).map{i->val o=arr.getJSONObject(i);val ms=o.getJSONArray("msgs")
-                Chat(o.getString("id"),o.getString("title"),(0 until ms.length()).map{Msg(ms.getJSONObject(it).getString("r"),ms.getJSONObject(it).getString("c"))})}
+                Chat(o.getString("id"),o.getString("title"),(0 until ms.length()).map{Msg(ms.getJSONObject(it).getString("r"),ms.getJSONObject(it).getString("c"),ms.getJSONObject(it).optLong("t").takeIf{v->v>0L})})}
         }catch(_:Exception){}
     }
 }
