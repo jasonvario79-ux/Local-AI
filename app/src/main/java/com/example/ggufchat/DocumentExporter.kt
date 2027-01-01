@@ -257,14 +257,14 @@ object DocumentExporter {
                 if (message.role.isNotBlank()) {
                     append(wordParagraph(if (message.role.equals("user", true)) "User" else "Assistant", bold = true))
                 }
-                message.content.replace("\\r", "").lines().forEach { sourceLine ->
+                message.content.replace("\r", "").lines().forEach { sourceLine ->
                     val line = sourceLine.trim()
                     when {
                         line.startsWith("# ") -> append(wordParagraph(line.drop(2), bold = true))
                         line.startsWith("## ") -> append(wordParagraph(line.drop(3), bold = true))
                         line.startsWith("### ") -> append(wordParagraph(line.drop(4), bold = true))
-                        line.matches(Regex("""[-*+]\\s+.*""")) -> append(wordParagraph("• " + line.dropWhile { it in "-*+ " }))
-                        line.matches(Regex("""\\d+[.)]\\s+.*""")) -> append(wordParagraph(line))
+                        line.matches(Regex("""[-*+]\s+.*""")) -> append(wordParagraph("• " + line.dropWhile { it in "-*+ " }))
+                        line.matches(Regex("""\d+[.)]\s+.*""")) -> append(wordParagraph(line))
                         line.isBlank() -> append("<w:p/>")
                         else -> append(wordParagraph(line))
                     }
