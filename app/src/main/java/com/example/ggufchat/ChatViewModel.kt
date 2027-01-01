@@ -509,7 +509,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         // that rejects models which other mmap-based runtimes can load.
         val modelBytes=file.length()
         val headroom=info.availMem-modelBytes
-        val minHeadroom=settings.ramReserveMb.coerceIn(256,2048).toLong()*1024L*1024L
+        val minHeadroom=settings.ramReserveMb.coerceIn(256,6144).toLong()*1024L*1024L
         var ctx=settings.nCtx.coerceIn(512,8192)
         if(info.lowMemory||headroom<minHeadroom){
             modelName=null

@@ -490,8 +490,8 @@ fun SettingsDialog(vm:ChatViewModel,pal:Pal,onClose:()->Unit) {
             Text("Performance & Memory",color=pal.ink,fontSize=16.sp,fontWeight=FontWeight.SemiBold)
             Text("CPU threads: 0 = automatic. More threads can improve speed but may increase heat and battery use.",color=pal.mute,fontSize=12.sp)
             OutlinedTextField(cpuThreads,{cpuThreads=it},label={Text("CPU threads (0 = Auto, 1–8)")},singleLine=true,keyboardOptions=num,modifier=Modifier.fillMaxWidth())
-            Text("RAM reserve is a safety threshold, not a hard cap on Android memory. Larger values make model loading more conservative.",color=pal.mute,fontSize=12.sp)
-            OutlinedTextField(ramReserve,{ramReserve=it},label={Text("Minimum free RAM reserve (MB; 256–2048)")},singleLine=true,keyboardOptions=num,modifier=Modifier.fillMaxWidth())
+            Text("RAM reserve is a safety threshold, not a hard cap on Android memory. This is a minimum free-memory safety threshold, not a RAM allocation limit. Very high values can prevent loading on phones with less free RAM.",color=pal.mute,fontSize=12.sp)
+            OutlinedTextField(ramReserve,{ramReserve=it},label={Text("Minimum free RAM reserve (MB; 256–6144)")},singleLine=true,keyboardOptions=num,modifier=Modifier.fillMaxWidth())
             Text("Prompt batch size controls prompt-processing memory and speed. Lower values use less RAM; higher values may prefill faster.",color=pal.mute,fontSize=12.sp)
             OutlinedTextField(promptBatch,{promptBatch=it},label={Text("Prompt batch size (32–256)")},singleLine=true,keyboardOptions=num,modifier=Modifier.fillMaxWidth())
             Divider(color=pal.line)
@@ -511,7 +511,7 @@ fun SettingsDialog(vm:ChatViewModel,pal:Pal,onClose:()->Unit) {
             }
             Text("Context size applies the next time a model is loaded.",color=pal.mute,fontSize=12.sp)
         }
-    },confirmButton={TextButton({vm.saveSettings(Settings(sys,temp.toFloatOrNull()?:0.7f,maxT.toIntOrNull()?:1024,(ctx.toIntOrNull()?:4096).coerceIn(512,8192),autoWeb,thinkingEnabled,thinkingLevel,(webConnect.toIntOrNull()?:5).coerceIn(1,15),(webRead.toIntOrNull()?:8).coerceIn(1,20),(webWait.toIntOrNull()?:13).coerceIn(5,60),(webCache.toIntOrNull()?:45).coerceIn(0,600),(webResults.toIntOrNull()?:5).coerceIn(1,10),webRetry,(cpuThreads.toIntOrNull()?:0).coerceIn(0,8),(ramReserve.toIntOrNull()?:384).coerceIn(256,2048),(promptBatch.toIntOrNull()?:64).coerceIn(32,256)));onClose()}){Text("Save",color=pal.acc)}},
+    },confirmButton={TextButton({vm.saveSettings(Settings(sys,temp.toFloatOrNull()?:0.7f,maxT.toIntOrNull()?:1024,(ctx.toIntOrNull()?:4096).coerceIn(512,8192),autoWeb,thinkingEnabled,thinkingLevel,(webConnect.toIntOrNull()?:5).coerceIn(1,15),(webRead.toIntOrNull()?:8).coerceIn(1,20),(webWait.toIntOrNull()?:13).coerceIn(5,60),(webCache.toIntOrNull()?:45).coerceIn(0,600),(webResults.toIntOrNull()?:5).coerceIn(1,10),webRetry,(cpuThreads.toIntOrNull()?:0).coerceIn(0,8),(ramReserve.toIntOrNull()?:384).coerceIn(256,6144),(promptBatch.toIntOrNull()?:64).coerceIn(32,256)));onClose()}){Text("Save",color=pal.acc)}},
         dismissButton={TextButton(onClose){Text("Cancel",color=pal.mute)}})
 }
 
