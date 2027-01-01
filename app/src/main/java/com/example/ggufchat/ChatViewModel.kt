@@ -24,7 +24,7 @@ import java.util.TimeZone
 
 data class Msg(val role:String,val content:String,val responseTimeMs:Long?=null)
 data class Chat(val id:String,val title:String,val msgs:List<Msg>)
-data class Settings(val system:String="",val temp:Float=0.7f,val maxTokens:Int=1024,val nCtx:Int=4096,val autoWebSearch:Boolean=true,val thinkingEnabled:Boolean=false,val thinkingLevel:String="Medium",val webConnectTimeoutSec:Int=5,val webReadTimeoutSec:Int=8,val webMaxWaitSec:Int=13,val webCacheSec:Int=45,val webMaxResults:Int=5,val webRetry:Boolean=false,val cpuThreads:Int=0,val ramReserveMb:Int=384,val promptBatchSize:Int=64)
+data class Settings(val system:String="",val temp:Float=0.7f,val maxTokens:Int=1024,val nCtx:Int=4096,val autoWebSearch:Boolean=true,val thinkingEnabled:Boolean=false,val thinkingLevel:String="Medium",val webConnectTimeoutSec:Int=5,val webReadTimeoutSec:Int=8,val webMaxWaitSec:Int=13,val webCacheSec:Int=45,val webMaxResults:Int=5,val webRetry:Boolean=false,val cpuThreads:Int=0,val modelRamMb:Int=4096,val promptBatchSize:Int=64)
 data class PendingDocument(val id:String=UUID.randomUUID().toString(),val format:String,val title:String,val content:String)
 private data class SearchAttempt(val context:String?=null,val error:String?=null)
 
@@ -48,7 +48,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     var contextUsed by mutableStateOf(0);private set
     var contextCapacity by mutableStateOf(prefs.getInt("ctx",4096));private set
     var contextExpanded by mutableStateOf(false);private set
-    var settings by mutableStateOf(Settings(prefs.getString("sys","")?: "",prefs.getFloat("temp",0.7f),prefs.getInt("max",1024),prefs.getInt("ctx",4096),prefs.getBoolean("auto_web",true),prefs.getBoolean("thinking_enabled",false),prefs.getString("thinking_level","Medium")?: "Medium",prefs.getInt("web_connect_sec",5),prefs.getInt("web_read_sec",8),prefs.getInt("web_wait_sec",13),prefs.getInt("web_cache_sec",45),prefs.getInt("web_results",5),prefs.getBoolean("web_retry",false),prefs.getInt("cpu_threads",0),prefs.getInt("ram_reserve_mb",384),prefs.getInt("prompt_batch_size",64)));private set
+    var settings by mutableStateOf(Settings(prefs.getString("sys","")?: "",prefs.getFloat("temp",0.7f),prefs.getInt("max",1024),prefs.getInt("ctx",4096),prefs.getBoolean("auto_web",true),prefs.getBoolean("thinking_enabled",false),prefs.getString("thinking_level","Medium")?: "Medium",prefs.getInt("web_connect_sec",5),prefs.getInt("web_read_sec",8),prefs.getInt("web_wait_sec",13),prefs.getInt("web_cache_sec",45),prefs.getInt("web_results",5),prefs.getBoolean("web_retry",false),prefs.getInt("cpu_threads",0),prefs.getInt("model_ram_mb",4096),prefs.getInt("prompt_batch_size",64)));private set
     // Protocol patterns use single escapes inside Kotlin raw strings.
     private val webToolPattern by lazy(LazyThreadSafetyMode.NONE) {
         Regex("""\[\[\s*GEOMIND_WEB_SEARCH(?:\s*[|:]\s*(.*?))?\s*\]\]""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
@@ -504,29 +504,32 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         val memory=getApplication<Application>().getSystemService(ActivityManager::class.java)
         val info=ActivityManager.MemoryInfo()
         memory?.getMemoryInfo(info)
-        // GGUF weights are memory-mapped by llama.cpp. Do not require the whole
-        // file plus a large arbitrary reserve to fit in Android's current availMem:
-        // that rejects models which other mmap-based runtimes can load.
+        // Model RAM target is an allocation budget, not a free-memory reserve.
+        // The native loader disables mmap so model weights are allocated in RAM.
+        // Remaining budget is used to choose a conservative KV/context size.
         val modelBytes=file.length()
-        val headroom=info.availMem-modelBytes
-        val minHeadroom=settings.ramReserveMb.coerceIn(256,6144).toLong()*1024L*1024L
+        val targetBytes=settings.modelRamMb.coerceIn(1024,6144).toLong()*1024L*1024L
+        val safetyBytes=384L*1024L*1024L
+        val effectiveBudget=minOf(targetBytes,(info.availMem-safetyBytes).coerceAtLeast(0L))
+        val estimatedWeights=(modelBytes*1.15).toLong()
+        val remainingForContext=effectiveBudget-estimatedWeights-safetyBytes
+        val budgetContext=(remainingForContext/(128L*1024L)).toInt()
         var ctx=settings.nCtx.coerceIn(512,8192)
-        if(info.lowMemory||headroom<minHeadroom){
+        if(info.lowMemory||budgetContext<512){
             modelName=null
-            val available=info.availMem/(1024L*1024L)
-            val needed=(modelBytes+minHeadroom)/(1024L*1024L)
-            status="Android reports critically low memory for this model. Available: ${available} MB; minimum safety estimate: ${needed} MB. Close other apps and retry."
+            val weightEstimate=estimatedWeights/(1024L*1024L)
+            status="Model estimate: ${weightEstimate} MB; usable RAM budget: ${effectiveBudget/(1024L*1024L)} MB. Increase Model RAM allocation or close background apps."
             return
         }
-        val reducedContext=headroom<512L*1024L*1024L&&ctx>2048
-        if(reducedContext)ctx=2048
-        status=if(reducedContext)"Free RAM is limited; loading $name with a reduced 2048-token context…" else "Loading $name…"
+        val reducedContext=budgetContext<ctx
+        if(reducedContext)ctx=budgetContext.coerceIn(512,8192)
+        status=if(reducedContext)"RAM budget applied; loading $name with a ${ctx}-token context…" else "Loading $name…"
         modelName=null
         contextUsed=0
         contextCapacity=ctx
         try{
             val cpuThreads=settings.cpuThreads.takeIf{it>0}?:defaultCpuThreads
-            val ok=bridge.nativeLoad(file.absolutePath,ctx,cpuThreads,settings.promptBatchSize.coerceIn(32,256))
+            val ok=bridge.nativeLoad(file.absolutePath,ctx,cpuThreads,settings.promptBatchSize.coerceIn(32,256),settings.modelRamMb.coerceIn(1024,6144))
             modelName=if(ok)name else null
             refreshContextUsage()
             status=if(ok)"" else "Could not load $name. Check the native error in Android logcat (tag: GGUFChat). For Qwen3.5 Q4_K_M, close other apps and try a 2048-token context."
@@ -616,7 +619,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         settings=s
         prefs.edit().putString("sys",s.system).putFloat("temp",s.temp).putInt("max",s.maxTokens).putInt("ctx",s.nCtx)
             .putBoolean("auto_web",s.autoWebSearch).putBoolean("thinking_enabled",s.thinkingEnabled)
-            .putString("thinking_level",s.thinkingLevel).putInt("web_connect_sec",s.webConnectTimeoutSec).putInt("web_read_sec",s.webReadTimeoutSec).putInt("web_wait_sec",s.webMaxWaitSec).putInt("web_cache_sec",s.webCacheSec).putInt("web_results",s.webMaxResults).putBoolean("web_retry",s.webRetry).putInt("cpu_threads",s.cpuThreads).putInt("ram_reserve_mb",s.ramReserveMb).putInt("prompt_batch_size",s.promptBatchSize).apply()
+            .putString("thinking_level",s.thinkingLevel).putInt("web_connect_sec",s.webConnectTimeoutSec).putInt("web_read_sec",s.webReadTimeoutSec).putInt("web_wait_sec",s.webMaxWaitSec).putInt("web_cache_sec",s.webCacheSec).putInt("web_results",s.webMaxResults).putBoolean("web_retry",s.webRetry).putInt("cpu_threads",s.cpuThreads).putInt("model_ram_mb",s.modelRamMb).putInt("prompt_batch_size",s.promptBatchSize).apply()
     }
     private fun saveChats(){
         val arr=JSONArray()
