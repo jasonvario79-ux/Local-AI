@@ -420,7 +420,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     private fun quickReply(query:String):String?{
         val q=query.trim().lowercase(Locale.ROOT)
             .replace(Regex("""[.!?,;:]+$"""),"")
-            .replace(Regex("""\\s+""")," ")
+            .replace(Regex("""\s+""")," ")
         return when(q){
             "hi","hello","hey","hiya","hi there","hello there","hey there" -> "Hi! How can I help you?"
             "good morning" -> "Good morning!"
