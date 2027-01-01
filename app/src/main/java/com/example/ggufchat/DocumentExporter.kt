@@ -96,7 +96,7 @@ object DocumentExporter {
         }
         val headingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ink; textSize = 16f
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            typeface = Typeface.create("serif", Typeface.BOLD)
         }
         val subHeadingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ink; textSize = 13f
@@ -104,7 +104,7 @@ object DocumentExporter {
         }
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ink; textSize = 10.5f
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            typeface = Typeface.create("serif", Typeface.NORMAL)
         }
         val bulletPaint = Paint(bodyPaint).apply { color = ink; textSize = 11f }
         val tableHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
