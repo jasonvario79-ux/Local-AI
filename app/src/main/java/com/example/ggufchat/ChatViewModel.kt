@@ -352,18 +352,18 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     private fun answerTimeQuestion(query:String, previousQuestion:String):String? {
         val q=query.lowercase(Locale.ROOT).trim()
         val prev=previousQuestion.lowercase(Locale.ROOT)
-        val asksTime=Regex("""\\b(time|timezone|time zone|utc|gmt|clock)\\b|কয়টা|কটা|সময়|টাইম""").containsMatchIn(q)
+        val asksTime=Regex("""\b(time|timezone|time zone|utc|gmt|clock)\b|কয়টা|কটা|সময়|টাইম""").containsMatchIn(q)
         val shortLocationFollowUp= q.matches(Regex("""(?:and )?in [a-z ]+\\??""")) &&
-            Regex("""\\b(time|timezone|time zone|what time)\\b""").containsMatchIn(prev)
+            Regex("""\b(time|timezone|time zone|what time)\b""").containsMatchIn(prev)
         if(!asksTime && !shortLocationFollowUp) return null
         val locationText=if(shortLocationFollowUp) q else q
         val zoneId=when {
-            Regex("""\\b(china|chinese)\\b|চীন""").containsMatchIn(locationText) -> "Asia/Shanghai"
-            Regex("""\\b(bangladesh|dhaka)\\b|বাংলাদেশ""").containsMatchIn(locationText) -> "Asia/Dhaka"
-            Regex("""\\b(india|delhi|mumbai)\\b""").containsMatchIn(locationText) -> "Asia/Kolkata"
-            Regex("""\\b(japan|tokyo)\\b""").containsMatchIn(locationText) -> "Asia/Tokyo"
-            Regex("""\\b(uk|united kingdom|london)\\b""").containsMatchIn(locationText) -> "Europe/London"
-            Regex("""\\b(usa|united states|america)\\b""").containsMatchIn(locationText) -> null
+            Regex("""\b(china|chinese)\b|চীন""").containsMatchIn(locationText) -> "Asia/Shanghai"
+            Regex("""\b(bangladesh|dhaka)\b|বাংলাদেশ""").containsMatchIn(locationText) -> "Asia/Dhaka"
+            Regex("""\b(india|delhi|mumbai)\b""").containsMatchIn(locationText) -> "Asia/Kolkata"
+            Regex("""\b(japan|tokyo)\b""").containsMatchIn(locationText) -> "Asia/Tokyo"
+            Regex("""\b(uk|united kingdom|london)\b""").containsMatchIn(locationText) -> "Europe/London"
+            Regex("""\b(usa|united states|america)\b""").containsMatchIn(locationText) -> null
             else -> return null
         }
         if(zoneId==null) return "The United States has several time zones. Which one do you mean: Eastern, Central, Mountain, Pacific, Alaska, or Hawaii?"
