@@ -360,7 +360,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     private fun weatherLocation(query:String):String {
         val cleaned=query.replace(Regex("""(?i)\b(what is|what's|tell me|give me|show me|current|currently|live|latest|weather|temperature|temp|forecast|humidity|wind speed|rainfall|precipitation|chance of rain|in|at|for|of|the|now|today|please)\b""")," ")
             .replace(Regex("""[?.,!;:]+""")," ").trim().replace(Regex("""\s+""")," ")
-        return cleaned.ifBlank { "Jhenidah" }
+        return when { cleaned.isBlank() -> "Jhenaidah"; cleaned.equals("Jhenidah", true) -> "Jhenaidah"; else -> cleaned }
     }
 
     private fun shouldSearchAutomatically(query:String):Boolean{
