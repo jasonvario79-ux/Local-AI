@@ -143,7 +143,9 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             return
         }
         val s=settings
-        val needsAutomaticSearch=s.autoWebSearch&&shouldSearchAutomatically(history.lastOrNull{it.role=="user"}?.content.orEmpty())
+        val userRequest=history.lastOrNull{it.role=="user"}?.content.orEmpty()
+        val weatherRequest=s.autoWebSearch&&isWeatherQuery(userRequest)
+        val needsAutomaticSearch=s.autoWebSearch&&!weatherRequest&&shouldSearchAutomatically(userRequest)
         update(id){it.copy(msgs=it.msgs+Msg("assistant",""))}
         busy=true
         stopFlag=false
@@ -186,7 +188,14 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             var toolCalls=0
             var webSearchAlreadyProvided=false
             var webContextForFallback=""
-            val userRequest=history.lastOrNull{it.role=="user"}?.content.orEmpty()
+            if(weatherRequest){
+                setStatusSafe("Fetching live weather…")
+                answer=try{
+                    WeatherLive.current(weatherLocation(userRequest))
+                }catch(error:Exception){
+                    "I couldn't retrieve live weather data right now: "+(error.localizedMessage?: "weather service unavailable")+". Please try again."
+                }
+            }
             if(needsAutomaticSearch){
                 setStatusSafe("Searching the web…")
                 val attempt=fetchSearchContext(userRequest)
@@ -343,6 +352,15 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 append("Source: ").append(result.url).append("\n\n")
             }
         }
+    }
+
+    private fun isWeatherQuery(query:String):Boolean =
+        Regex("""\b(weather|temperature|temp|forecast|humidity|wind speed|rainfall|precipitation|chance of rain)\b|তাপমাত্রা|আবহাওয়া|আবহাওয়া""",RegexOption.IGNORE_CASE).containsMatchIn(query)
+
+    private fun weatherLocation(query:String):String {
+        val cleaned=query.replace(Regex("""(?i)\b(what is|what's|tell me|give me|show me|current|currently|live|latest|weather|temperature|temp|forecast|humidity|wind speed|rainfall|precipitation|chance of rain|in|at|for|of|the|now|today|please)\b""")," ")
+            .replace(Regex("""[?.,!;:]+""")," ").trim().replace(Regex("""\s+""")," ")
+        return cleaned.ifBlank { "Jhenidah" }
     }
 
     private fun shouldSearchAutomatically(query:String):Boolean{
