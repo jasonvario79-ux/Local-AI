@@ -17,6 +17,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 data class Msg(val role:String,val content:String,val responseTimeMs:Long?=null)
 data class Chat(val id:String,val title:String,val msgs:List<Msg>)
@@ -129,6 +133,15 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         val responseStartedAt=android.os.SystemClock.elapsedRealtime()
         CrashLogStore.breadcrumb(getApplication(), "Generation started; model=" + (modelName ?: "none"))
         val history=chats.first{it.id==id}.msgs
+        val latestQuestion=history.lastOrNull{it.role=="user"}?.content.orEmpty()
+        val previousQuestion=history.dropLast(1).lastOrNull{it.role=="user"}?.content.orEmpty()
+        val timeAnswer=answerTimeQuestion(latestQuestion, previousQuestion)
+        if(timeAnswer!=null){
+            update(id){chat->chat.copy(msgs=chat.msgs+Msg("assistant",timeAnswer,android.os.SystemClock.elapsedRealtime()-responseStartedAt))}
+            status=""
+            saveChats()
+            return
+        }
         val s=settings
         val needsAutomaticSearch=s.autoWebSearch&&shouldSearchAutomatically(history.lastOrNull{it.role=="user"}?.content.orEmpty())
         update(id){it.copy(msgs=it.msgs+Msg("assistant",""))}
@@ -333,6 +346,44 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         val changing=Regex("""\b(latest|current|currently|today|tonight|yesterday|tomorrow|recent|newest|this week|this month|this year|2026|2027|news|weather|forecast|price|prices|cost|exchange rate|deadline|admission|scholarship|visa|law|regulation|policy|election|president|minister|ceo|stock|schedule|opening hours|available now|live score|result|update|version)\b""",RegexOption.IGNORE_CASE)
         val explicit=Regex("""\b(search|google|look up|browse|check online|web search|search koro|search kore|khuj|khuje|ber koro)\b|খুঁজে|খোঁজ|সার্চ""",RegexOption.IGNORE_CASE)
         return changing.containsMatchIn(query)||explicit.containsMatchIn(query)
+    }
+
+
+    private fun answerTimeQuestion(query:String, previousQuestion:String):String? {
+        val q=query.lowercase(Locale.ROOT).trim()
+        val prev=previousQuestion.lowercase(Locale.ROOT)
+        val asksTime=Regex("""\\b(time|timezone|time zone|utc|gmt|clock)\\b|কয়টা|কটা|সময়|টাইম""").containsMatchIn(q)
+        val shortLocationFollowUp= q.matches(Regex("""(?:and )?in [a-z ]+\\??""")) &&
+            Regex("""\\b(time|timezone|time zone|what time)\\b""").containsMatchIn(prev)
+        if(!asksTime && !shortLocationFollowUp) return null
+        val locationText=if(shortLocationFollowUp) q else q
+        val zoneId=when {
+            Regex("""\\b(china|chinese)\\b|চীন""").containsMatchIn(locationText) -> "Asia/Shanghai"
+            Regex("""\\b(bangladesh|dhaka)\\b|বাংলাদেশ""").containsMatchIn(locationText) -> "Asia/Dhaka"
+            Regex("""\\b(india|delhi|mumbai)\\b""").containsMatchIn(locationText) -> "Asia/Kolkata"
+            Regex("""\\b(japan|tokyo)\\b""").containsMatchIn(locationText) -> "Asia/Tokyo"
+            Regex("""\\b(uk|united kingdom|london)\\b""").containsMatchIn(locationText) -> "Europe/London"
+            Regex("""\\b(usa|united states|america)\\b""").containsMatchIn(locationText) -> null
+            else -> return null
+        }
+        if(zoneId==null) return "The United States has several time zones. Which one do you mean: Eastern, Central, Mountain, Pacific, Alaska, or Hawaii?"
+        val zone=TimeZone.getTimeZone(zoneId)
+        val now=Date()
+        val clock=SimpleDateFormat("h:mm a",Locale.ENGLISH).apply{timeZone=zone}.format(now)
+        val date=SimpleDateFormat("EEEE, d MMMM yyyy",Locale.ENGLISH).apply{timeZone=zone}.format(now)
+        val offsetMinutes=zone.getOffset(now.time)/60000
+        val sign=if(offsetMinutes>=0) "+" else "-"
+        val absolute= kotlin.math.abs(offsetMinutes)
+        val offset=String.format(Locale.ENGLISH,"UTC%s%02d:%02d",sign,absolute/60,absolute%60)
+        val label=when(zoneId){
+            "Asia/Shanghai"->"China Standard Time (CST)"
+            "Asia/Dhaka"->"Bangladesh Standard Time (BST)"
+            "Asia/Kolkata"->"India Standard Time (IST)"
+            "Asia/Tokyo"->"Japan Standard Time (JST)"
+            "Europe/London"->"UK local time"
+            else->zone.id
+        }
+        return "Current time in ${zone.id.substringAfterLast('/').replace('_',' ')}: $clock ($label, $offset).\nDate: $date."
     }
 
     private fun isBengaliScriptInput(query:String):Boolean = query.any { it in '\u0980'..'\u09FF' }
