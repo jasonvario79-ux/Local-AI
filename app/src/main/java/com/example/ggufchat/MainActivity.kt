@@ -202,7 +202,7 @@ fun App(vm: ChatViewModel) {
         }
         LaunchedEffect(vm.pendingDocument?.id) {
             val request = vm.pendingDocument ?: return@LaunchedEffect
-            val safeTitle = request.title.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "PocketGenie_document" }
+            val safeTitle = request.title.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48).ifBlank { "document" }
             when (request.format.lowercase()) {
                 "pdf" -> automaticPdfPicker.launch("$safeTitle.pdf")
                 "docx" -> automaticDocxPicker.launch("$safeTitle.docx")
