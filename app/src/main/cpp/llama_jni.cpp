@@ -23,10 +23,10 @@ static int g_context_used=0;
 static float g_tps=0.f;
 static std::string bytes_to_string(JNIEnv*env,jbyteArray a){jsize n=env->GetArrayLength(a);std::string s((size_t)n,char(0));if(n>0)env->GetByteArrayRegion(a,0,n,reinterpret_cast<jbyte*>(&s[0]));return s;}
 static void release_all(){if(g_ctx){llama_free(g_ctx);g_ctx=nullptr;}if(g_model){llama_model_free(g_model);g_model=nullptr;}g_cache.clear();g_context_used=0;g_tps=0.f;}
-extern "C" JNIEXPORT jboolean JNICALL Java_com_example_ggufchat_LlamaBridge_nativeLoad(JNIEnv*env,jobject,jstring jpath,jint n_ctx,jint n_threads){
+extern "C" JNIEXPORT jboolean JNICALL Java_com_example_ggufchat_LlamaBridge_nativeLoad(JNIEnv*env,jobject,jstring jpath,jint n_ctx,jint n_threads,jint n_batch){
  static bool inited=false;if(!inited){llama_log_set(llama_android_log,nullptr);ggml_log_set(llama_android_log,nullptr);llama_backend_init();inited=true;}release_all();
  const char*path=env->GetStringUTFChars(jpath,nullptr);llama_model_params mp=llama_model_default_params();mp.load_mtp=false;g_model=llama_model_load_from_file(path,mp);env->ReleaseStringUTFChars(jpath,path);if(!g_model)return JNI_FALSE;
- g_n_ctx=n_ctx;g_n_batch=std::min(n_ctx,64);g_context_used=0;llama_context_params cp=llama_context_default_params();cp.n_ctx=n_ctx;cp.n_batch=g_n_batch;cp.n_ubatch=std::min(g_n_batch,32);cp.n_threads=n_threads;cp.n_threads_batch=n_threads;
+ g_n_ctx=n_ctx;g_n_batch=std::max(32,std::min({n_ctx,n_batch,256}));g_context_used=0;llama_context_params cp=llama_context_default_params();cp.n_ctx=n_ctx;cp.n_batch=g_n_batch;cp.n_ubatch=std::min(g_n_batch,32);cp.n_threads=n_threads;cp.n_threads_batch=n_threads;
  g_ctx=llama_init_from_model(g_model,cp);if(!g_ctx){LOGE("context creation failed (out of memory?)");release_all();return JNI_FALSE;}return JNI_TRUE;
 }
 extern "C" JNIEXPORT void JNICALL Java_com_example_ggufchat_LlamaBridge_nativeFree(JNIEnv*,jobject){release_all();}

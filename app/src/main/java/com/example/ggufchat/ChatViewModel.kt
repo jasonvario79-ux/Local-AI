@@ -24,7 +24,7 @@ import java.util.TimeZone
 
 data class Msg(val role:String,val content:String,val responseTimeMs:Long?=null)
 data class Chat(val id:String,val title:String,val msgs:List<Msg>)
-data class Settings(val system:String="",val temp:Float=0.7f,val maxTokens:Int=1024,val nCtx:Int=4096,val autoWebSearch:Boolean=true,val thinkingEnabled:Boolean=false,val thinkingLevel:String="Medium",val webConnectTimeoutSec:Int=5,val webReadTimeoutSec:Int=8,val webMaxWaitSec:Int=13,val webCacheSec:Int=45,val webMaxResults:Int=5,val webRetry:Boolean=false)
+data class Settings(val system:String="",val temp:Float=0.7f,val maxTokens:Int=1024,val nCtx:Int=4096,val autoWebSearch:Boolean=true,val thinkingEnabled:Boolean=false,val thinkingLevel:String="Medium",val webConnectTimeoutSec:Int=5,val webReadTimeoutSec:Int=8,val webMaxWaitSec:Int=13,val webCacheSec:Int=45,val webMaxResults:Int=5,val webRetry:Boolean=false,val cpuThreads:Int=0,val ramReserveMb:Int=384,val promptBatchSize:Int=64)
 data class PendingDocument(val id:String=UUID.randomUUID().toString(),val format:String,val title:String,val content:String)
 private data class SearchAttempt(val context:String?=null,val error:String?=null)
 
@@ -34,7 +34,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     private val prefs=app.getSharedPreferences("gguf_chat",0)
     private val modelDir=File(app.filesDir,"models").apply{mkdirs()}
     private val chatFile=File(app.filesDir,"chats.json")
-    private val threads=(Runtime.getRuntime().availableProcessors()-2).coerceIn(2,4)
+    private val defaultCpuThreads=(Runtime.getRuntime().availableProcessors()-2).coerceIn(2,4)
     @Volatile private var stopFlag=false
     private var editTargetId:String?=null
     private var editTargetIndex:Int=-1
@@ -48,7 +48,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     var contextUsed by mutableStateOf(0);private set
     var contextCapacity by mutableStateOf(prefs.getInt("ctx",4096));private set
     var contextExpanded by mutableStateOf(false);private set
-    var settings by mutableStateOf(Settings(prefs.getString("sys","")?: "",prefs.getFloat("temp",0.7f),prefs.getInt("max",1024),prefs.getInt("ctx",4096),prefs.getBoolean("auto_web",true),prefs.getBoolean("thinking_enabled",false),prefs.getString("thinking_level","Medium")?: "Medium",prefs.getInt("web_connect_sec",5),prefs.getInt("web_read_sec",8),prefs.getInt("web_wait_sec",13),prefs.getInt("web_cache_sec",45),prefs.getInt("web_results",5),prefs.getBoolean("web_retry",false)));private set
+    var settings by mutableStateOf(Settings(prefs.getString("sys","")?: "",prefs.getFloat("temp",0.7f),prefs.getInt("max",1024),prefs.getInt("ctx",4096),prefs.getBoolean("auto_web",true),prefs.getBoolean("thinking_enabled",false),prefs.getString("thinking_level","Medium")?: "Medium",prefs.getInt("web_connect_sec",5),prefs.getInt("web_read_sec",8),prefs.getInt("web_wait_sec",13),prefs.getInt("web_cache_sec",45),prefs.getInt("web_results",5),prefs.getBoolean("web_retry",false),prefs.getInt("cpu_threads",0),prefs.getInt("ram_reserve_mb",384),prefs.getInt("prompt_batch_size",64)));private set
     // Protocol patterns use single escapes inside Kotlin raw strings.
     private val webToolPattern by lazy(LazyThreadSafetyMode.NONE) {
         Regex("""\[\[\s*GEOMIND_WEB_SEARCH(?:\s*[|:]\s*(.*?))?\s*\]\]""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
@@ -140,7 +140,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     private fun generate(id:String){
         val responseStartedAt=android.os.SystemClock.elapsedRealtime()
         CrashLogStore.breadcrumb(getApplication(), "Generation started; model=" + (modelName ?: "none"))
-        val history=chats.first{it.id==id}.msgs
+        val history=chats.first{it.id==id}.msgs.takeLast(8)
         val latestQuestion=history.lastOrNull{it.role=="user"}?.content.orEmpty()
         val previousQuestion=history.dropLast(1).lastOrNull{it.role=="user"}?.content.orEmpty()
         val timeAnswer=answerTimeQuestion(latestQuestion, previousQuestion)
@@ -509,7 +509,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         // that rejects models which other mmap-based runtimes can load.
         val modelBytes=file.length()
         val headroom=info.availMem-modelBytes
-        val minHeadroom=256L*1024L*1024L
+        val minHeadroom=settings.ramReserveMb.coerceIn(256,2048).toLong()*1024L*1024L
         var ctx=settings.nCtx.coerceIn(512,8192)
         if(info.lowMemory||headroom<minHeadroom){
             modelName=null
@@ -525,7 +525,8 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         contextUsed=0
         contextCapacity=ctx
         try{
-            val ok=bridge.nativeLoad(file.absolutePath,ctx,threads)
+            val cpuThreads=settings.cpuThreads.takeIf{it>0}?:defaultCpuThreads
+            val ok=bridge.nativeLoad(file.absolutePath,ctx,cpuThreads,settings.promptBatchSize.coerceIn(32,256))
             modelName=if(ok)name else null
             refreshContextUsage()
             status=if(ok)"" else "Could not load $name. Check the native error in Android logcat (tag: GGUFChat). For Qwen3.5 Q4_K_M, close other apps and try a 2048-token context."
@@ -615,7 +616,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
         settings=s
         prefs.edit().putString("sys",s.system).putFloat("temp",s.temp).putInt("max",s.maxTokens).putInt("ctx",s.nCtx)
             .putBoolean("auto_web",s.autoWebSearch).putBoolean("thinking_enabled",s.thinkingEnabled)
-            .putString("thinking_level",s.thinkingLevel).putInt("web_connect_sec",s.webConnectTimeoutSec).putInt("web_read_sec",s.webReadTimeoutSec).putInt("web_wait_sec",s.webMaxWaitSec).putInt("web_cache_sec",s.webCacheSec).putInt("web_results",s.webMaxResults).putBoolean("web_retry",s.webRetry).apply()
+            .putString("thinking_level",s.thinkingLevel).putInt("web_connect_sec",s.webConnectTimeoutSec).putInt("web_read_sec",s.webReadTimeoutSec).putInt("web_wait_sec",s.webMaxWaitSec).putInt("web_cache_sec",s.webCacheSec).putInt("web_results",s.webMaxResults).putBoolean("web_retry",s.webRetry).putInt("cpu_threads",s.cpuThreads).putInt("ram_reserve_mb",s.ramReserveMb).putInt("prompt_batch_size",s.promptBatchSize).apply()
     }
     private fun saveChats(){
         val arr=JSONArray()

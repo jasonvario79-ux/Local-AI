@@ -10,7 +10,7 @@ class LlamaBridge {
         init { System.loadLibrary("llama_jni") }
     }
 
-    external fun nativeLoad(path: String, nCtx: Int, nThreads: Int): Boolean
+    external fun nativeLoad(path: String, nCtx: Int, nThreads: Int, nBatch: Int): Boolean
     external fun nativeGenerate(
         roles: Array<String>, contents: Array<ByteArray>,
         temp: Float, maxTokens: Int, cb: TokenCallback
