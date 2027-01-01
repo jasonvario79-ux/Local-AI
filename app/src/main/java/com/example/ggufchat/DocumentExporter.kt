@@ -255,9 +255,20 @@ object DocumentExporter {
             append("<w:p/>")
             chat.msgs.forEach { message ->
                 if (message.role.isNotBlank()) {
-                    append(wordParagraph(if (message.role.equals("user", true)) "USER" else "ASSISTANT", bold = true))
+                    append(wordParagraph(if (message.role.equals("user", true)) "User" else "Assistant", bold = true))
                 }
-                append(wordParagraph(message.content))
+                message.content.replace("\\r", "").lines().forEach { sourceLine ->
+                    val line = sourceLine.trim()
+                    when {
+                        line.startsWith("# ") -> append(wordParagraph(line.drop(2), bold = true))
+                        line.startsWith("## ") -> append(wordParagraph(line.drop(3), bold = true))
+                        line.startsWith("### ") -> append(wordParagraph(line.drop(4), bold = true))
+                        line.matches(Regex("""[-*+]\\s+.*""")) -> append(wordParagraph("• " + line.dropWhile { it in "-*+ " }))
+                        line.matches(Regex("""\\d+[.)]\\s+.*""")) -> append(wordParagraph(line))
+                        line.isBlank() -> append("<w:p/>")
+                        else -> append(wordParagraph(line))
+                    }
+                }
             }
             append("<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\"/></w:sectPr>")
         }
