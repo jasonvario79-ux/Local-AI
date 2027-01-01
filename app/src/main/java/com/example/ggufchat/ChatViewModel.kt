@@ -164,8 +164,11 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                     append("\n\nDOCUMENT CREATION MODE: The user explicitly requested a ").append(wantedFormat.uppercase()).append(" file.")
                     append(" Understand the user's requested language. For Banglish requests, interpret the intent semantically rather than requiring exact English keywords; create the document in the language explicitly requested, otherwise use the user's dominant language. Do not output romanized Bangla in a formal Bengali document unless asked.")
                     append(" Produce the complete, polished, ready-to-export document content now; do not merely explain how to create it.")
-                    append(" Start with a suitable document title, use clear section headings, complete paragraphs, and useful lists or tables where appropriate.")
-                    append(" Do not include chatty prefaces, apologies, or a statement that you cannot create files. The app will convert your response into the requested file.")
+                    append(" Use an academic, minimalist presentation: a descriptive title, numbered or clearly named section headings, coherent full paragraphs, and tables/lists only where useful.")
+                    append(" For academic reports, use appropriate sections such as Abstract, Introduction, Study Area, Data and Methods, Results and Discussion, Conclusion, and References when relevant to the topic.")
+                    append(" Do not add PocketGenie, AI assistant, app, or generator branding. Do not use emojis, decorative banners, or chatty prefaces.")
+                    append(" Write a complete document rather than an outline. Do not impose an arbitrary 200-word minimum; make the length appropriate to the requested scope. Never invent citations, sources, data, or findings.")
+                    append(" Do not include apologies or claim that you cannot create files. The app will save the generated content as the requested file.")
                     if(wantedFormat=="xlsx")append(" Output a tab-separated table with a header row and data rows only.")
                 }
                 if(!s.thinkingEnabled){
@@ -279,7 +282,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
                 val documentMatch=docToolPattern.find(raw)
                 if(documentMatch!=null){
                     val format=documentMatch.groupValues[1].lowercase()
-                    val title=documentMatch.groupValues[2].trim().ifBlank{"GeoMind document"}
+                    val title=documentMatch.groupValues[2].trim().ifBlank{"Document"}
                     val content=cleanToolMarkers(documentMatch.groupValues[3])
                     if(content.isNotBlank()){
                         setPendingDocumentSafe(PendingDocument(format=format,title=title,content=content))
@@ -427,7 +430,7 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     private fun suggestedDocumentTitle(query:String):String{
         val title=query.replace(Regex("""(?i)\b(create|make|prepare|generate|export|save|download|write|a|an|the|as|in|to|pdf|docx|xlsx|word|excel|spreadsheet|document)\b""")," ")
             .replace(Regex("""[^A-Za-z0-9 ]""")," ").trim().replace(Regex("""\s+""")," ").take(48)
-        return title.ifBlank{"PocketGenie document"}
+        return title.ifBlank{"Document"}
     }
 
     private fun hideCommands(value:String):String{
