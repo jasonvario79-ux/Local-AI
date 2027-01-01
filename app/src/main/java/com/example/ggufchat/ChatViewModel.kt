@@ -95,13 +95,21 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
     }
     fun send(text:String){
         if(busy||text.isBlank())return
-        CrashLogStore.breadcrumb(getApplication(), "User submitted prompt; chars=" + text.length)
-        if(modelName==null){status="Import and load a GGUF model first.";return}
+        val instantReply=quickReply(text)
+        CrashLogStore.breadcrumb(getApplication(), "User submitted prompt; chars=" + text.length + "; instantReply=" + (instantReply!=null))
+        if(modelName==null&&instantReply==null){status="Import and load a GGUF model first.";return}
         status="";var id=curId
         if(id==null){id=UUID.randomUUID().toString();chats=chats+Chat(id,text.take(40),emptyList());curId=id}
         val editIndex=if(editTargetId==id)editTargetIndex else -1
         if(editIndex>=0){update(id){it.copy(msgs=it.msgs.take(editIndex)+Msg("user",text))};cancelEdit()}
         else update(id){it.copy(msgs=it.msgs+Msg("user",text))}
+        if(instantReply!=null){
+            val elapsed=1L
+            update(id){chat->chat.copy(msgs=chat.msgs+Msg("assistant",instantReply,elapsed))}
+            status=""
+            saveChats()
+            return
+        }
         generate(id)
     }
     fun beginEditForAssistant(assistantIndex:Int):String?{
@@ -405,6 +413,27 @@ class ChatViewModel(app:Application):AndroidViewModel(app) {
             else->zone.id
         }
         return "Current time in ${zone.id.substringAfterLast('/').replace('_',' ')}: $clock ($label, $offset).\nDate: $date."
+    }
+
+    // Handle tiny, deterministic conversational turns without invoking the multi-billion-parameter model.
+    // This path also works before a GGUF model is loaded and is independent of Thinking/Web Search settings.
+    private fun quickReply(query:String):String?{
+        val q=query.trim().lowercase(Locale.ROOT)
+            .replace(Regex("""[.!?,;:]+$"""),"")
+            .replace(Regex("""\\s+""")," ")
+        return when(q){
+            "hi","hello","hey","hiya","hi there","hello there","hey there" -> "Hi! How can I help you?"
+            "good morning" -> "Good morning!"
+            "good afternoon" -> "Good afternoon!"
+            "good evening" -> "Good evening!"
+            "how are you","how are you doing","how r u","how r u doing" -> "I'm doing well, thanks! How are you?"
+            "thanks","thank you","thx" -> "You're welcome!"
+            "assalamu alaikum" -> "Wa alaikum assalam!"
+            "আসসালামু আলাইকুম" -> "ওয়ালাইকুম আসসালাম!"
+            "কেমন আছো","কেমন আছেন" -> "আমি ভালো আছি! আপনি কেমন আছেন?"
+            "kemon aso","kemon acho","kemon achen" -> "আমি ভালো আছি! আপনি কেমন আছেন?"
+            else -> null
+        }
     }
 
     private fun isBengaliScriptInput(query:String):Boolean = query.any { it in '\u0980'..'\u09FF' }
