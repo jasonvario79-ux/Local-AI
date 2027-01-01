@@ -85,15 +85,14 @@ object DocumentExporter {
         val contentWidth = pageWidth - margin * 2
         val ink = android.graphics.Color.rgb(42, 45, 50)
         val muted = android.graphics.Color.rgb(112, 118, 126)
-        val accent = android.graphics.Color.rgb(42, 91, 125)
         val lineColor = android.graphics.Color.rgb(218, 223, 228)
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ink; textSize = 23f
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            typeface = Typeface.create("serif", Typeface.BOLD)
         }
         val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = muted; textSize = 9f
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            typeface = Typeface.create("serif", Typeface.NORMAL)
         }
         val headingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ink; textSize = 16f
@@ -109,7 +108,7 @@ object DocumentExporter {
         }
         val bulletPaint = Paint(bodyPaint).apply { color = ink; textSize = 11f }
         val tableHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE; textSize = 9f
+            color = ink; textSize = 9f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
         }
         val tableBodyPaint = Paint(bodyPaint).apply { textSize = 8.7f }
@@ -217,7 +216,7 @@ object DocumentExporter {
                         ensure(rowHeight)
                         val top = y - 10f
                         val rowBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = if (rowIndex == 0) accent else if (rowIndex % 2 == 0) android.graphics.Color.rgb(246, 248, 250) else android.graphics.Color.WHITE
+                            color = if (rowIndex == 0) android.graphics.Color.rgb(235, 238, 241) else if (rowIndex % 2 == 0) android.graphics.Color.rgb(249, 250, 251) else android.graphics.Color.WHITE
                         }
                         canvas.drawRect(margin, top, pageWidth - margin, top + rowHeight, rowBg)
                         cells.forEachIndexed { col, _ ->
@@ -250,7 +249,7 @@ object DocumentExporter {
     fun writeDocx(output: OutputStream, chat: Chat) {
         val zip = ZipOutputStream(output)
         val body = buildString {
-            append(wordParagraph(chat.title.ifBlank { "Document" }, bold = true))
+            append(wordParagraph(chat.title.ifBlank { "Document" }, bold = true, style = "Title"))
             
             append("<w:p/>")
             chat.msgs.forEach { message ->
@@ -260,11 +259,11 @@ object DocumentExporter {
                 message.content.replace("\r", "").lines().forEach { sourceLine ->
                     val line = sourceLine.trim()
                     when {
-                        line.startsWith("# ") -> append(wordParagraph(line.drop(2), bold = true))
-                        line.startsWith("## ") -> append(wordParagraph(line.drop(3), bold = true))
-                        line.startsWith("### ") -> append(wordParagraph(line.drop(4), bold = true))
-                        line.matches(Regex("""[-*+]\s+.*""")) -> append(wordParagraph("• " + line.dropWhile { it in "-*+ " }))
-                        line.matches(Regex("""\d+[.)]\s+.*""")) -> append(wordParagraph(line))
+                        line.startsWith("# ") -> append(wordParagraph(line.drop(2), bold = true, style = "Heading1"))
+                        line.startsWith("## ") -> append(wordParagraph(line.drop(3), bold = true, style = "Heading2"))
+                        line.startsWith("### ") -> append(wordParagraph(line.drop(4), bold = true, style = "Heading3"))
+                        line.matches(Regex("""[-*+]\s+.*""")) -> append(wordParagraph("• " + line.dropWhile { it in "-*+ " }, style = "ListParagraph"))
+                        line.matches(Regex("""\d+[.)]\s+.*""")) -> append(wordParagraph(line, style = "ListParagraph"))
                         line.isBlank() -> append("<w:p/>")
                         else -> append(wordParagraph(line))
                     }
@@ -274,6 +273,8 @@ object DocumentExporter {
         }
         addZipEntry(zip, "[Content_Types].xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>""")
         addZipEntry(zip, "_rels/.rels", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>""")
+        addZipEntry(zip, "word/_rels/document.xml.rels", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>""")
+        addZipEntry(zip, "word/styles.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="300"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="320" w:after="120"/></w:pPr><w:rPr><w:b/><w:sz w:val="28"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="100"/></w:pPr><w:rPr><w:b/><w:sz w:val="24"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="180" w:after="80"/></w:pPr><w:rPr><w:b/><w:sz w:val="22"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="360"/></w:pPr></w:style></w:styles>""")
         addZipEntry(zip, "word/document.xml", """<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>$body</w:body></w:document>""")
         zip.finish()
         zip.flush()
@@ -335,15 +336,15 @@ object DocumentExporter {
         return result
     }
 
-    private fun wordParagraph(value: String, bold: Boolean = false): String {
+    private fun wordParagraph(value: String, bold: Boolean = false, style: String? = null): String {
+        val paragraphStyle = style?.let { "<w:pPr><w:pStyle w:val=\"$it\"/></w:pPr>" } ?: ""
         val runs = value.replace("\r", "").split("\n").mapIndexed { index, line ->
-            val properties = if (bold) "<w:rPr><w:b/></w:rPr>" else ""
+            val properties = if (bold && style == null) "<w:rPr><w:b/></w:rPr>" else ""
             val text = "<w:t xml:space=\"preserve\">" + xmlEscape(line) + "</w:t>"
             (if (index > 0) "<w:r><w:br/></w:r>" else "") + "<w:r>$properties$text</w:r>"
         }.joinToString("")
-        return "<w:p>$runs</w:p>"
+        return "<w:p>$paragraphStyle$runs</w:p>"
     }
-
     private fun inlineCell(reference: String, value: String): String =
         "<c r=\"$reference\" t=\"inlineStr\"><is><t xml:space=\"preserve\">" + xmlEscape(value) + "</t></is></c>"
 
